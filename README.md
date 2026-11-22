@@ -78,7 +78,7 @@ When you view or edit a question, or work in the Paper Editor, PaperWallah sugge
 | Same topic | 20 | exact topic match |
 | Shared keywords | up to 15 | the question's most important words that also appear in the other question |
 | Similar wording | up to 10 | TF-IDF cosine similarity of question + answer text |
-| Same Bloom level | up to 5 | not used yet (arrives with Bloom metadata in Phase 4) |
+| Same Bloom level | up to 5 | both questions have the same Bloom level (unclassified questions earn nothing) |
 
 Penalties apply when marks are very different or when you marked the suggestion "Not related". The result is shown as **Match score** with a "Why" line for every suggestion. The weights can be changed with **Score settings** in the Related Questions window.
 
@@ -86,6 +86,18 @@ Penalties apply when marks are very different or when you marked the suggestion 
 - **Modes:** same concept, alternative wording, easier version, harder version, and same topic with different tags.
 - **Actions:** View, Compare side by side, Add to current paper, Replace selected (from the Paper Editor), Not related (lowers the score) and Hide (never suggest it for this question again).
 - **Duplicates** (identical wording or 97%+ similar) are listed separately and never recommended as alternatives. The question itself and questions already in the paper are left out.
+
+## Paper intelligence (Phase 4)
+
+The **Analysis** tab checks any paper (the one in the editor or a saved one). Everything is calculated offline and every figure is explained on screen.
+
+- **Syllabus coverage:** you choose which topics are in the active syllabus (**Syllabus topics** button). Coverage % = syllabus topics represented / syllabus topics. A colour heatmap shows marks per topic (darker = more marks, red = not covered). Topics that take too many marks, or are outside the syllabus, are flagged.
+- **Difficulty:** marks and question counts for Easy / Medium / Hard, compared with your targets (default 30 / 50 / 20, +/- 10 points). Marks are the main measure; counts are shown separately. Change them with **Targets and thresholds**.
+- **Bloom's taxonomy:** each question can have a Bloom level (Remember to Create), or stay *Unclassified*. A **Suggest level** button gives a rule-based hint from the first action word (for example "Explain" suggests Understand). It is only a hint and can be wrong; you decide. The Question Bank can be filtered by Bloom level.
+- **Estimated time:** every question can carry your own minutes; if left blank, a rule of thumb is used (1.5 minutes per mark, x0.8 easy, x1.3 hard). The paper total is compared with the duration typed in the paper header ("3 Hours", "90 min", "2h 30m"). It is always labelled an **estimate**.
+- **Duplicates and similar questions:** exact wording, very similar wording, and same-concept questions (same topic and shared tags) are listed as warnings; nothing is deleted. Mark a pair as *Duplicate*, *Related but distinct* or *Not related* (the last two silence the warning). The Question Bank has a **Find duplicates** button for the whole bank.
+- **Compare two papers:** total marks, question count, section structure, topic-wise marks, difficulty, Bloom, estimated time and shared questions are compared with a tolerance. Matching totals alone never make two papers "equivalent", and the report says so.
+- **Replacing a question:** the Replace button now has rules: same marks (on by default), same topic, same difficulty, same Bloom level, in **strict** mode (every ticked rule must hold) or **flexible** mode (other questions are shown, with the broken rule flagged). Questions already in the paper are never offered, the section is kept, and the analysis updates straight away. Replacements made from the Related panel follow the same rules.
 
 ## Quick start guide
 
@@ -169,6 +181,7 @@ PaperWallah/
 - no valid combination (for example 7 marks using only 4- and 6-mark questions)
 - not enough questions in the bank
 - blueprint total mismatch
+- paper intelligence: coverage, difficulty percentages, time estimate and duration parsing, duplicate detection and decisions, equivalence comparison, replacement constraints, Bloom hints, persistence of the new fields
 - related questions: weighted scoring and explanations, configurable weights, duplicates, difficulty modes, feedback, TF-IDF cosine
 - tagging: whole-word matching, phrases, prefix, priority and longest-phrase conflicts, question and answer both analysed, manual tags and exclusions surviving re-tagging, disabled rules, merge, starter rules
 - "correct existing" keeps the question ID, while "create new" leaves the original unchanged

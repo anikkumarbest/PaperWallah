@@ -20,7 +20,13 @@ class DatabaseMigrator {
         "CREATE INDEX idx_qt_tag ON question_tags(tag_id)", "CREATE INDEX idx_qt_question ON question_tags(question_id)",
         "CREATE INDEX idx_rules_phrase ON tag_rules(normalized_phrase, is_enabled)"),
       List.of( // version 3: related-question feedback
-        "CREATE TABLE related_feedback(question_id INTEGER NOT NULL, other_question_id INTEGER NOT NULL, feedback TEXT NOT NULL, created_at TEXT, PRIMARY KEY(question_id, other_question_id), FOREIGN KEY(question_id) REFERENCES questions(id) ON DELETE CASCADE, FOREIGN KEY(other_question_id) REFERENCES questions(id) ON DELETE CASCADE)"));
+        "CREATE TABLE related_feedback(question_id INTEGER NOT NULL, other_question_id INTEGER NOT NULL, feedback TEXT NOT NULL, created_at TEXT, PRIMARY KEY(question_id, other_question_id), FOREIGN KEY(question_id) REFERENCES questions(id) ON DELETE CASCADE, FOREIGN KEY(other_question_id) REFERENCES questions(id) ON DELETE CASCADE)"),
+      List.of( // version 4: paper intelligence (Bloom level, syllabus flag, duplicate decisions)
+        "ALTER TABLE questions ADD COLUMN bloom_level TEXT NOT NULL DEFAULT 'UNKNOWN'",
+        "ALTER TABLE topics ADD COLUMN in_syllabus INTEGER NOT NULL DEFAULT 1",
+        "ALTER TABLE paper_questions ADD COLUMN estimated_minutes_snapshot REAL",
+        "ALTER TABLE paper_questions ADD COLUMN bloom_snapshot TEXT",
+        "CREATE TABLE duplicate_pairs(question_a INTEGER NOT NULL, question_b INTEGER NOT NULL, decision TEXT NOT NULL, created_at TEXT, PRIMARY KEY(question_a, question_b), FOREIGN KEY(question_a) REFERENCES questions(id) ON DELETE CASCADE, FOREIGN KEY(question_b) REFERENCES questions(id) ON DELETE CASCADE)"));
     private final DatabaseManager db;
     DatabaseMigrator(DatabaseManager db) { this.db = db; }
     void migrate() throws SQLException {

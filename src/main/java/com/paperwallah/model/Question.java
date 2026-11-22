@@ -10,6 +10,8 @@ public class Question implements Serializable {
     private int marks;
     private Difficulty difficulty;
     private List<String> imagePaths = new ArrayList<>();
+    private Bloom bloom = Bloom.UNKNOWN;
+    private Double estimatedMinutes; // null = use the rule-of-thumb estimate
     public Question(int id, String q, String a, int marks, Difficulty d, String topic) {
         this.questionId = id; this.questionContent = q; this.answerContent = a;
         this.marks = marks; this.difficulty = d; this.topic = topic;
@@ -26,4 +28,8 @@ public class Question implements Serializable {
     public String getTopic() { return topic; }
     public void setTopic(String t) { topic = t; }
     public List<String> getImagePaths() { return imagePaths; }
+    public Bloom getBloom() { return bloom == null ? Bloom.UNKNOWN : bloom; }
+    public void setBloom(Bloom b) { bloom = b == null ? Bloom.UNKNOWN : b; }
+    public Double getEstimatedMinutes() { return estimatedMinutes; }
+    public void setEstimatedMinutes(Double m) { estimatedMinutes = m; }
 }

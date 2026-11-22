@@ -15,13 +15,14 @@ public class PaperDAO {
             while (r.next()) heads.add(new Object[]{r.getInt(1), r.getString(2), r.getString(3), r.getString(4), r.getString(5), r.getString(6), r.getString(7), r.getString(8)});
         }
         List<Paper> out = new ArrayList<>();
-        try (PreparedStatement p = db.conn().prepareStatement("SELECT question_id,question_text_snapshot,answer_snapshot,marks,difficulty_snapshot,topic_name_snapshot,images_snapshot,section_name FROM paper_questions WHERE paper_id=? ORDER BY position")) {
+        try (PreparedStatement p = db.conn().prepareStatement("SELECT question_id,question_text_snapshot,answer_snapshot,marks,difficulty_snapshot,topic_name_snapshot,images_snapshot,section_name,estimated_minutes_snapshot,bloom_snapshot FROM paper_questions WHERE paper_id=? ORDER BY position")) {
             for (Object[] h : heads) {
                 p.setInt(1, (Integer) h[0]); List<PaperQuestion> qs = new ArrayList<>();
                 try (ResultSet r = p.executeQuery()) {
                     while (r.next()) {
                         PaperQuestion q = new PaperQuestion(r.getString(2), nz(r.getString(3)), (int) Math.round(r.getDouble(4)), nz(r.getString(6)),
                             r.getString(5) == null ? Difficulty.MEDIUM : Difficulty.valueOf(r.getString(5)), r.getString(8) == null ? "Section A" : r.getString(8));
+                        q.setBloom(Bloom.fromDb(r.getString(10))); double em = r.getDouble(9); if (!r.wasNull()) q.setEstimatedMinutes(em);
                         int oid = r.getInt(1); if (!r.wasNull()) q.setOriginalQuestionId(oid);
                         String im = r.getString(7); if (im != null) for (String x : im.split("\\|")) if (!x.isBlank()) q.getImagePaths().add(x);
                         qs.add(q);
@@ -50,13 +51,15 @@ public class PaperDAO {
             p.setString(6, pp.getGenerationMode()); p.setString(7, pp.getDuration()); p.setDouble(8, pp.getTotalMarks()); p.setString(9, pp.getCreationDate().toString()); p.setString(10, now); p.executeUpdate();
         }
         try (PreparedStatement d = c.prepareStatement("DELETE FROM paper_questions WHERE paper_id=?")) { d.setInt(1, pp.getPaperId()); d.executeUpdate(); }
-        try (PreparedStatement ins = c.prepareStatement("INSERT INTO paper_questions(paper_id,question_id,question_text_snapshot,answer_snapshot,marks,difficulty_snapshot,topic_name_snapshot,images_snapshot,position,section_name) VALUES(?,?,?,?,?,?,?,?,?,?)")) {
+        try (PreparedStatement ins = c.prepareStatement("INSERT INTO paper_questions(paper_id,question_id,question_text_snapshot,answer_snapshot,marks,difficulty_snapshot,topic_name_snapshot,images_snapshot,position,section_name,estimated_minutes_snapshot,bloom_snapshot) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")) {
             int pos = 0;
             for (PaperQuestion q : pp.getQuestions()) {
                 ins.setInt(1, pp.getPaperId()); Integer oid = q.getOriginalQuestionId();
                 if (oid != null && validQuestionIds.contains(oid)) ins.setInt(2, oid); else ins.setNull(2, Types.INTEGER);
                 ins.setString(3, q.getQuestionContent()); ins.setString(4, q.getAnswerContent()); ins.setDouble(5, q.getMarks()); ins.setString(6, q.getDifficulty().name());
-                ins.setString(7, q.getTopic()); ins.setString(8, String.join("|", q.getImagePaths())); ins.setInt(9, pos++); ins.setString(10, q.getSectionName()); ins.addBatch();
+                ins.setString(7, q.getTopic()); ins.setString(8, String.join("|", q.getImagePaths())); ins.setInt(9, pos++); ins.setString(10, q.getSectionName());
+                if (q.getEstimatedMinutes() == null) ins.setNull(11, Types.REAL); else ins.setDouble(11, q.getEstimatedMinutes());
+                ins.setString(12, q.getBloom().name()); ins.addBatch();
             }
             ins.executeBatch();
         }

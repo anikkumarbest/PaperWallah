@@ -39,6 +39,7 @@ public class Main extends Application {
     private TextArea dbInfo;
     private TaggingService tagSvc;
     private RelatedQuestionService relatedSvc;
+    private PaperIntelligenceService intelSvc;
     private ListView<Tag> tagList; private TableView<TagRule> ruleTable; private Map<Integer, Integer> tagCounts = new HashMap<>();
     private final ObservableList<Question> bank = FXCollections.observableArrayList();
     private final ObservableList<String> topics = FXCollections.observableArrayList();
@@ -58,7 +59,7 @@ public class Main extends Application {
     private static final Border BLACK = new Border(new BorderStroke(Color.BLACK, BorderStrokeStyle.SOLID, CornerRadii.EMPTY, new BorderWidths(1.5)));
     private static final ObservableList<Integer> MARKS = FXCollections.observableArrayList(1, 2, 3, 4, 5, 6);
 
-    static class Draft { int id; boolean tagsEnabled; Set<String> manualTags = new LinkedHashSet<>(), excludedTags = new LinkedHashSet<>(); String q = "", a = "", topic = "", section = "Section A"; int marks = 1; Difficulty d = Difficulty.MEDIUM; List<String> imgs = new ArrayList<>(); }
+    static class Draft { Bloom bloom = Bloom.UNKNOWN; Double minutes; int id; boolean tagsEnabled; Set<String> manualTags = new LinkedHashSet<>(), excludedTags = new LinkedHashSet<>(); String q = "", a = "", topic = "", section = "Section A"; int marks = 1; Difficulty d = Difficulty.MEDIUM; List<String> imgs = new ArrayList<>(); }
 
     /** One editable blueprint section (Mode B). */
     private class Row {
@@ -84,8 +85,8 @@ public class Main extends Application {
             a.showAndWait(); Platform.exit(); return;
         }
         tabs = new TabPane(tab("Dashboard", dashTab()), tab("Question Bank", bankTab()), tab("Generate", genTab()),
-            tab("Paper Editor", editorTab()), tab("Saved Papers", savedTab()), tab("Print Preview", printTab()), tab("Tags", tagTab()), tab("Database", dbTab()));
-        tabs.getSelectionModel().selectedItemProperty().addListener((o, a, b) -> refreshDash());
+            tab("Paper Editor", editorTab()), tab("Saved Papers", savedTab()), tab("Print Preview", printTab()), tab("Analysis", analysisTab()), tab("Tags", tagTab()), tab("Database", dbTab()));
+        tabs.getSelectionModel().selectedItemProperty().addListener((o, a, b) -> { refreshDash(); refreshAnalysis(); });
         refreshDash();
         Scene sc = new Scene(tabs, 1120, 740); sc.getStylesheets().add(css);
         s.setScene(sc); s.setTitle("PaperWallah"); s.show();
@@ -108,6 +109,7 @@ public class Main extends Application {
         tagSvc = new TaggingService(db);
         if (tagSvc.seedStarterIfNeeded()) tagSvc.retag(new ArrayList<>(bank), null);
         relatedSvc = new RelatedQuestionService(db, tagSvc);
+        intelSvc = new PaperIntelligenceService(db);
     }
     private void reloadAll() throws SQLException { topics.setAll(topicSvc.load()); bank.setAll(questionSvc.loadAll()); papers.setAll(paperSvc.loadAll()); }
     /** On a failed save the in-memory lists are reloaded from the database so screen and data never disagree. */
@@ -201,6 +203,16 @@ public class Main extends Application {
         TextArea q = area(d.q, 6), a = area(d.a, 3);
         ComboBox<Integer> m = new ComboBox<>(MARKS); m.setValue(d.marks >= 1 && d.marks <= 6 ? d.marks : 1);
         ComboBox<Difficulty> df = new ComboBox<>(FXCollections.observableArrayList(Difficulty.values())); df.setValue(d.d);
+        ComboBox<Bloom> bl = new ComboBox<>(FXCollections.observableArrayList(Bloom.values())); bl.setValue(d.bloom);
+        Button bs = new Button("Suggest level"); bs.getStyleClass().add("ghost");
+        bs.setOnAction(e -> {
+            BloomSuggester.Suggestion sg = BloomSuggester.suggest(q.getText());
+            if (sg == null) { alert("No rule matched. Please choose a level yourself, or leave it unclassified."); return; }
+            if (confirm("Rule-based suggestion: " + sg.level().label() + " (the question uses the action word \"" + sg.verb() + "\").\nThis is only a hint and can be wrong. Use it?")) bl.setValue(sg.level());
+        });
+        TextField mn = new TextField(d.minutes == null ? "" : TimeEstimator.fmt(d.minutes)); mn.setPromptText("blank = estimate"); mn.setPrefWidth(120);
+        Label sug = new Label(); Runnable upd = () -> sug.setText("(estimate if blank: " + TimeEstimator.fmt(TimeEstimator.suggest(m.getValue() == null ? 1 : m.getValue(), df.getValue() == null ? Difficulty.MEDIUM : df.getValue())) + " min - a rule of thumb)");
+        m.valueProperty().addListener((o, x, y) -> upd.run()); df.valueProperty().addListener((o, x, y) -> upd.run()); upd.run();
         ComboBox<String> t = new ComboBox<>(topics); t.setPromptText("Select topic"); t.setMaxWidth(Double.MAX_VALUE); if (topics.contains(d.topic)) t.setValue(d.topic);
         ComboBox<String> sec = null;
         if (sections != null) { sec = new ComboBox<>(FXCollections.observableArrayList(sections)); sec.setEditable(true); sec.setValue(d.section); }
@@ -224,14 +236,14 @@ public class Main extends Application {
             try { String p = st.importImage(f); d.imgs.add(p); added.add(p); refresh[0].run(); } catch (IOException ex) { alert("Could not add image: " + ex.getMessage()); }
         });
         VBox box = new VBox(8, new Label("Question (code: indentation is kept; MCQ: write A) B) C) D) lines)"), q, new Label("Answer / correct option"), a,
-            new HBox(10, new Label("Marks"), m, new Label("Difficulty"), df), new Label("Topic"), t);
+            new HBox(10, new Label("Marks"), m, new Label("Difficulty"), df), new HBox(10, new Label("Bloom level"), bl, bs), new HBox(10, new Label("Estimated minutes"), mn, sug), new Label("Topic"), t);
         if (secF != null) box.getChildren().addAll(new Label("Section (pick one or type a new name)"), secF);
         if (d.tagsEnabled) {
             box.getChildren().add(tagPanel(d, q, a));
             Button rel = new Button("Show related questions"); rel.getStyleClass().add("ghost");
             rel.setOnAction(e -> {
                 if (q.getText().isBlank()) { alert("Write the question first."); return; }
-                try { showRelated("Related to this question", relatedSvc.forText(d.id, q.getText(), a.getText(), t.getValue(), m.getValue(), df.getValue(), d.manualTags, d.excludedTags), d.id == 0 ? Set.of() : Set.of(d.id), null, null); }
+                try { showRelated("Related to this question", relatedSvc.forText(d.id, q.getText(), a.getText(), t.getValue(), m.getValue(), df.getValue(), d.manualTags, d.excludedTags, bl.getValue()), d.id == 0 ? Set.of() : Set.of(d.id), null, null); }
                 catch (SQLException ex) { alert("Could not find related questions: " + ex.getMessage()); }
             });
             box.getChildren().add(rel);
@@ -240,11 +252,11 @@ public class Main extends Application {
         ScrollPane sp = new ScrollPane(box); sp.setFitToWidth(true); sp.setPrefSize(680, 600); box.setPadding(new Insets(8));
         dlg.getDialogPane().setContent(sp); dlg.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
         dlg.getDialogPane().lookupButton(ButtonType.OK).addEventFilter(ActionEvent.ACTION, ev -> {
-            String err = q.getText().isBlank() ? "Question text is required." : a.getText().isBlank() ? "Answer is required." : t.getValue() == null ? "Please select a topic." : null;
+            String err = q.getText().isBlank() ? "Question text is required." : a.getText().isBlank() ? "Answer is required." : t.getValue() == null ? "Please select a topic." : badMinutes(mn.getText()) ? "Estimated minutes must be a positive number, or left blank." : null;
             if (err != null) { alert(err); ev.consume(); }
         });
         if (dlg.showAndWait().orElse(ButtonType.CANCEL) != ButtonType.OK) { added.forEach(st::deleteImage); return false; }
-        d.q = q.getText(); d.a = a.getText(); d.topic = t.getValue(); d.marks = m.getValue(); d.d = df.getValue();
+        d.q = q.getText(); d.a = a.getText(); d.topic = t.getValue(); d.marks = m.getValue(); d.d = df.getValue(); d.bloom = bl.getValue(); d.minutes = mn.getText().isBlank() ? null : Double.valueOf(mn.getText().trim());
         if (secF != null) { String s = secF.getEditor().getText().trim(); d.section = s.isEmpty() ? "Section A" : s; }
         return true;
     }
@@ -261,7 +273,7 @@ public class Main extends Application {
         Label qh = new Label("QUESTION"), ah = new Label("ANSWER"); qh.getStyleClass().add("summary"); ah.getStyleClass().add("summary");
         Text qt = new Text(q.getQuestionContent()), at = new Text(q.getAnswerContent());
         for (Text t : List.of(qt, at)) { t.setFont(Font.font("Monospaced", 13)); t.setWrappingWidth(420); }
-        box.getChildren().addAll(new HBox(6, chip("#" + q.getQuestionId(), null), chip(q.getMarks() + " marks", "chip-marks"), diffChip(q.getDifficulty())), chip(q.getTopic(), null), qh, qt);
+        box.getChildren().addAll(new HBox(6, chip("#" + q.getQuestionId(), null), chip(q.getMarks() + " marks", "chip-marks"), diffChip(q.getDifficulty()), chip("Bloom: " + q.getBloom().label(), null), chip(TimeEstimator.fmt(TimeEstimator.effective(q.getMarks(), q.getDifficulty(), q.getEstimatedMinutes())) + " min" + (q.getEstimatedMinutes() == null ? " (est.)" : ""), null)), chip(q.getTopic(), null), qh, qt);
         for (String p : q.getImagePaths()) box.getChildren().add(bigImg(p, 420));
         box.getChildren().addAll(new Separator(), ah, at, tagRow(q), relatedPreview(q));
     }
@@ -271,11 +283,13 @@ public class Main extends Application {
         ComboBox<Integer> mf = new ComboBox<>(MARKS); mf.setPromptText("Marks");
         ComboBox<Difficulty> df = new ComboBox<>(FXCollections.observableArrayList(Difficulty.values())); df.setPromptText("Difficulty");
         ComboBox<String> tf = new ComboBox<>(topics); tf.setPromptText("Topic"); tf.setMaxWidth(230);
+        ComboBox<Bloom> bf = new ComboBox<>(FXCollections.observableArrayList(Bloom.values())); bf.setPromptText("Bloom");
+        Button dupBtn = new Button("Find duplicates"); dupBtn.getStyleClass().add("ghost"); dupBtn.setOnAction(e -> duplicateCheckDialog());
         Button clear = new Button("Clear filters"), manage = new Button("Manage topics"); clear.getStyleClass().add("ghost");
         Runnable filt = () -> shown.setPredicate(x -> (search.getText().isBlank() || (x.getQuestionContent() + x.getTopic()).toLowerCase().contains(search.getText().toLowerCase()))
-            && (mf.getValue() == null || x.getMarks() == mf.getValue()) && (df.getValue() == null || x.getDifficulty() == df.getValue()) && (tf.getValue() == null || tf.getValue().equals(x.getTopic())));
-        search.textProperty().addListener((o, a, b) -> filt.run()); mf.setOnAction(e -> filt.run()); df.setOnAction(e -> filt.run()); tf.setOnAction(e -> filt.run());
-        clear.setOnAction(e -> { search.clear(); mf.setValue(null); df.setValue(null); tf.setValue(null); });
+            && (mf.getValue() == null || x.getMarks() == mf.getValue()) && (df.getValue() == null || x.getDifficulty() == df.getValue()) && (tf.getValue() == null || tf.getValue().equals(x.getTopic())) && (bf.getValue() == null || x.getBloom() == bf.getValue()));
+        search.textProperty().addListener((o, a, b) -> filt.run()); mf.setOnAction(e -> filt.run()); df.setOnAction(e -> filt.run()); tf.setOnAction(e -> filt.run()); bf.setOnAction(e -> filt.run());
+        clear.setOnAction(e -> { search.clear(); mf.setValue(null); df.setValue(null); tf.setValue(null); bf.setValue(null); });
         manage.setOnAction(e -> manageTopics());
         ListView<Question> lv = new ListView<>(shown); lv.getStyleClass().add("q-list"); lv.setPrefWidth(520);
         lv.setCellFactory(l -> new ListCell<>() { @Override protected void updateItem(Question q, boolean e) { super.updateItem(q, e); setText(null); setGraphic(e || q == null ? null : bankCard(q)); } });
@@ -283,18 +297,18 @@ public class Main extends Application {
         ScrollPane ds = new ScrollPane(detail); ds.setFitToWidth(true); ds.setPrefWidth(480);
         lv.getSelectionModel().selectedItemProperty().addListener((o, a, q) -> showDetail(detail, q));
         Button add = new Button("Add question"), edit = new Button("Edit"), del = new Button("Delete"); del.getStyleClass().add("danger");
-        add.setOnAction(e -> { Draft d = new Draft(); d.tagsEnabled = true; if (form("Add question", d, null)) { Question q = new Question(editSvc.nextId(), d.q, d.a, d.marks, d.d, d.topic); q.getImagePaths().addAll(d.imgs); bank.add(q); saveBank(); applyTags(q, d); refreshDash(); lv.getSelectionModel().select(q); lv.scrollTo(q); } });
+        add.setOnAction(e -> { Draft d = new Draft(); d.tagsEnabled = true; if (form("Add question", d, null)) { Question q = new Question(editSvc.nextId(), d.q, d.a, d.marks, d.d, d.topic); q.getImagePaths().addAll(d.imgs); q.setBloom(d.bloom); q.setEstimatedMinutes(d.minutes); bank.add(q); saveBank(); applyTags(q, d); refreshDash(); lv.getSelectionModel().select(q); lv.scrollTo(q); } });
         edit.setOnAction(e -> {
             Question q = lv.getSelectionModel().getSelectedItem(); if (q == null) { alert("Select a question first."); return; }
-            Draft d = new Draft(); d.tagsEnabled = true; d.id = q.getQuestionId(); loadUserTags(q, d); d.q = q.getQuestionContent(); d.a = q.getAnswerContent(); d.topic = q.getTopic(); d.marks = q.getMarks(); d.d = q.getDifficulty(); d.imgs = new ArrayList<>(q.getImagePaths());
+            Draft d = new Draft(); d.tagsEnabled = true; d.id = q.getQuestionId(); d.bloom = q.getBloom(); d.minutes = q.getEstimatedMinutes(); loadUserTags(q, d); d.q = q.getQuestionContent(); d.a = q.getAnswerContent(); d.topic = q.getTopic(); d.marks = q.getMarks(); d.d = q.getDifficulty(); d.imgs = new ArrayList<>(q.getImagePaths());
             if (form("Edit question #" + q.getQuestionId(), d, null)) {
-                q.setQuestionContent(d.q); q.setAnswerContent(d.a); q.setTopic(d.topic); q.setMarks(d.marks); q.setDifficulty(d.d);
+                q.setQuestionContent(d.q); q.setAnswerContent(d.a); q.setTopic(d.topic); q.setMarks(d.marks); q.setDifficulty(d.d); q.setBloom(d.bloom); q.setEstimatedMinutes(d.minutes);
                 q.getImagePaths().clear(); q.getImagePaths().addAll(d.imgs); saveBank(); applyTags(q, d); lv.refresh(); showDetail(detail, q);
             }
         });
         del.setOnAction(e -> { Question q = lv.getSelectionModel().getSelectedItem(); if (q != null && confirm("Delete question #" + q.getQuestionId() + "?")) { bank.remove(q); saveBank(); refreshDash(); } });
         HBox body = new HBox(14, lv, ds); HBox.setHgrow(lv, Priority.ALWAYS); VBox.setVgrow(body, Priority.ALWAYS);
-        return titled("Question Bank", new HBox(8, search, mf, df, tf, clear, manage), body, new HBox(12, add, edit, del));
+        return titled("Question Bank", new HBox(8, search, mf, df, bf, tf, clear, manage, dupBtn), body, new HBox(12, add, edit, del));
     }
 
     /* ---------- Generate ---------- */
@@ -360,7 +374,7 @@ public class Main extends Application {
         man.setOnAction(e -> {
             if (current == null) return; Draft d = new Draft(); List<PaperQuestion> l = current.getQuestions(); if (!l.isEmpty()) d.section = l.get(l.size() - 1).getSectionName();
             if (form("Manual question", d, sectionNames())) {
-                PaperQuestion pq = new PaperQuestion(d.q, d.a, d.marks, d.topic, d.d, d.section); pq.getImagePaths().addAll(d.imgs); l.add(pq);
+                PaperQuestion pq = new PaperQuestion(d.q, d.a, d.marks, d.topic, d.d, d.section); pq.getImagePaths().addAll(d.imgs); pq.setBloom(d.bloom); pq.setEstimatedMinutes(d.minutes); l.add(pq);
                 if (confirm("Also add this question to the question bank?")) { editSvc.addAsNew(pq); saveBank(); refreshDash(); retagById(pq.getOriginalQuestionId()); }
                 refreshEditor();
             }
@@ -380,7 +394,7 @@ public class Main extends Application {
     private void refreshEditor() {
         editorBox.getChildren().clear(); cards.clear();
         if (current == null) { totalLbl.setText("No paper open. Generate one or open a saved paper."); return; }
-        totalLbl.setText(current.getTitle() + "   |   Total marks: " + current.getTotalMarks() + "   |   Questions: " + current.getQuestions().size());
+        totalLbl.setText(current.getTitle() + "   |   Total marks: " + current.getTotalMarks() + "   |   Questions: " + current.getQuestions().size() + paperStatus());
         String sec = null; List<PaperQuestion> qs = current.getQuestions();
         for (int i = 0; i < qs.size(); i++) {
             PaperQuestion q = qs.get(i);
@@ -416,10 +430,10 @@ public class Main extends Application {
     }
     private void editQuestion(int i) {
         PaperQuestion pq = current.getQuestions().get(i);
-        Draft d = new Draft(); d.q = pq.getQuestionContent(); d.a = pq.getAnswerContent(); d.topic = pq.getTopic(); d.marks = pq.getMarks(); d.d = pq.getDifficulty(); d.section = pq.getSectionName(); d.imgs = new ArrayList<>(pq.getImagePaths());
+        Draft d = new Draft(); d.q = pq.getQuestionContent(); d.a = pq.getAnswerContent(); d.topic = pq.getTopic(); d.marks = pq.getMarks(); d.d = pq.getDifficulty(); d.section = pq.getSectionName(); d.bloom = pq.getBloom(); d.minutes = pq.getEstimatedMinutes(); d.imgs = new ArrayList<>(pq.getImagePaths());
         if (!form("Edit question " + (i + 1), d, sectionNames())) return;
-        boolean changed = !d.q.equals(pq.getQuestionContent()) || !d.a.equals(pq.getAnswerContent());
-        pq.setQuestionContent(d.q); pq.setAnswerContent(d.a); pq.setMarks(d.marks); pq.setSectionName(d.section);
+        boolean changed = !d.q.equals(pq.getQuestionContent()) || !d.a.equals(pq.getAnswerContent()) || d.bloom != pq.getBloom() || !Objects.equals(d.minutes, pq.getEstimatedMinutes());
+        pq.setQuestionContent(d.q); pq.setAnswerContent(d.a); pq.setMarks(d.marks); pq.setSectionName(d.section); pq.setBloom(d.bloom); pq.setEstimatedMinutes(d.minutes);
         pq.getImagePaths().clear(); pq.getImagePaths().addAll(d.imgs);
         if (changed && pq.getOriginalQuestionId() != null) {
             List<String> opts = List.of("Correct the existing question", "Create a new question from this", "Keep changes only in this paper");
@@ -429,14 +443,36 @@ public class Main extends Application {
         } else if (changed && confirm("Also add this manual question to the question bank?")) { editSvc.addAsNew(pq); saveBank(); refreshDash(); retagById(pq.getOriginalQuestionId()); }
         refreshEditor();
     }
+    private Set<Integer> idsInPaper() { return current.getQuestions().stream().map(PaperQuestion::getOriginalQuestionId).filter(Objects::nonNull).collect(Collectors.toSet()); }
+    private void applyReplacement(int i, Question q) { PaperQuestion old = current.getQuestions().get(i); current.getQuestions().set(i, new PaperQuestion(q, old.getSectionName())); refreshEditor(); }
+    /** Used by the Related panel: checks the saved replacement rules before replacing. */
+    private void tryReplace(int i, Question q) {
+        PaperQuestion old = current.getQuestions().get(i); ReplacementService.Constraints k = ReplacementService.load(db);
+        if (idsInPaper().contains(q.getQuestionId())) { alert("That question is already in the paper."); return; }
+        List<String> u = ReplacementService.unmet(old, q, k);
+        if (!u.isEmpty()) {
+            if (k.strict()) { alert("Strict replacement rules do not allow this: " + String.join("; ", u) + ".\n(Change the rules with the Replace button.)"); return; }
+            if (!confirm("This replacement breaks: " + String.join("; ", u) + ".\nReplace anyway?")) return;
+        }
+        applyReplacement(i, q);
+    }
     private void replaceQuestion(int i) {
-        PaperQuestion old = current.getQuestions().get(i);
-        Set<Integer> used = current.getQuestions().stream().map(PaperQuestion::getOriginalQuestionId).filter(Objects::nonNull).collect(Collectors.toSet());
-        List<String> opts = bank.stream().filter(q -> q.getMarks() == old.getMarks() && !used.contains(q.getQuestionId())).map(q -> q.getQuestionId() + ": " + shorten(q.getQuestionContent().replace("\n", " "), 90)).collect(Collectors.toList());
-        if (opts.isEmpty()) { alert("No unused " + old.getMarks() + "-mark questions in the bank."); return; }
-        ChoiceDialog<String> cd = new ChoiceDialog<>(opts.get(0), opts); style(cd); cd.setTitle("Replace question"); cd.setHeaderText("Pick a replacement (" + old.getMarks() + " marks)");
-        cd.showAndWait().ifPresent(s -> { int id = Integer.parseInt(s.substring(0, s.indexOf(':')));
-            bank.stream().filter(q -> q.getQuestionId() == id).findFirst().ifPresent(q -> { current.getQuestions().set(i, new PaperQuestion(q, old.getSectionName())); refreshEditor(); }); });
+        PaperQuestion old = current.getQuestions().get(i); Set<Integer> inPaper = idsInPaper(); ReplacementService.Constraints sv = ReplacementService.load(db);
+        CheckBox cm = new CheckBox("Same marks (" + old.getMarks() + ")"), ct = new CheckBox("Same topic"), cd = new CheckBox("Same difficulty (" + old.getDifficulty() + ")"), cb = new CheckBox("Same Bloom level");
+        cm.setSelected(sv.keepMarks()); ct.setSelected(sv.keepTopic()); cd.setSelected(sv.keepDifficulty()); cb.setSelected(sv.keepBloom());
+        ChoiceBox<String> mode = new ChoiceBox<>(FXCollections.observableArrayList("Strict - every ticked rule must hold", "Flexible - show all, flag broken rules")); mode.setValue(sv.strict() ? mode.getItems().get(0) : mode.getItems().get(1));
+        ListView<ReplacementService.Candidate> lv = new ListView<>(); lv.setPrefSize(720, 340); Label count = new Label();
+        lv.setCellFactory(l -> new ListCell<>() { @Override protected void updateItem(ReplacementService.Candidate c, boolean e) { super.updateItem(c, e);
+            setText(e || c == null ? null : "#" + c.question().getQuestionId() + "  [" + c.question().getMarks() + "m, " + c.question().getDifficulty() + ", " + shorten(c.question().getTopic(), 25) + "]  " + shorten(c.question().getQuestionContent().replace("\n", " "), 70) + (c.unmet().isEmpty() ? "" : "   !! " + String.join("; ", c.unmet()))); } });
+        java.util.function.Supplier<ReplacementService.Constraints> cur = () -> new ReplacementService.Constraints(cm.isSelected(), ct.isSelected(), cd.isSelected(), cb.isSelected(), mode.getValue().startsWith("Strict"));
+        Runnable load = () -> { List<ReplacementService.Candidate> cs = ReplacementService.candidates(old, bank, inPaper, cur.get()); lv.getItems().setAll(cs); count.setText(cs.size() + " candidate(s). Questions already in the paper are never offered."); };
+        for (CheckBox c : List.of(cm, ct, cd, cb)) c.setOnAction(e -> load.run()); mode.setOnAction(e -> load.run()); load.run();
+        Dialog<ButtonType> dlg = new Dialog<>(); dlg.setTitle("Replace question"); style(dlg); dlg.setResizable(true);
+        dlg.getDialogPane().setContent(new VBox(8, new Label("Replacement rules"), new HBox(14, cm, ct, cd, cb), mode, count, lv)); dlg.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
+        dlg.getDialogPane().lookupButton(ButtonType.OK).addEventFilter(ActionEvent.ACTION, ev -> { if (lv.getSelectionModel().getSelectedItem() == null) { alert("Select a replacement first."); ev.consume(); } });
+        if (dlg.showAndWait().orElse(ButtonType.CANCEL) != ButtonType.OK) return;
+        try { ReplacementService.save(db, cur.get()); } catch (SQLException ex) { alert("Could not save the rules: " + ex.getMessage()); }
+        applyReplacement(i, lv.getSelectionModel().getSelectedItem().question());
     }
     private void editHeader() {
         if (current == null) { alert("Open or generate a paper first."); return; }
@@ -550,6 +586,136 @@ public class Main extends Application {
         }
         job.endJob();
     }
+    /* ---------- Paper intelligence ---------- */
+    private ChoiceBox<String> anSource; private VBox anBody; private final List<Paper> anPapers = new ArrayList<>(); private boolean anLoading;
+    private static boolean badMinutes(String s) { if (s.isBlank()) return false; try { return Double.parseDouble(s.trim()) <= 0; } catch (NumberFormatException e) { return true; } }
+    private String paperStatus() {
+        try { PaperAnalysis a = intelSvc.analyze(current); return "   |   Est. time: " + Math.round(a.estimatedMinutes()) + " min" + (a.availableMinutes() != null ? " of " + a.availableMinutes() : "") + "   |   Warnings: " + a.warnings().size() + " (see Analysis tab)"; }
+        catch (SQLException e) { return ""; }
+    }
+    private javafx.scene.Node analysisTab() {
+        anSource = new ChoiceBox<>(); anSource.setPrefWidth(420); anBody = new VBox(16); anBody.setPadding(new Insets(8));
+        anSource.valueProperty().addListener((o, a, b) -> renderAnalysis());
+        Button ref = new Button("Refresh"), set = new Button("Targets and thresholds"), syl = new Button("Syllabus topics"), cmp = new Button("Compare with another paper...");
+        for (Button b : List.of(set, syl, cmp)) b.getStyleClass().add("ghost");
+        ref.setOnAction(e -> refreshAnalysis()); set.setOnAction(e -> analysisSettingsDialog()); syl.setOnAction(e -> syllabusDialog()); cmp.setOnAction(e -> comparePapers());
+        ScrollPane sp = new ScrollPane(anBody); sp.setFitToWidth(true); VBox.setVgrow(sp, Priority.ALWAYS);
+        return titled("Paper Intelligence", new HBox(8, new Label("Paper:"), anSource, ref, set, syl, cmp), sp);
+    }
+    private void refreshAnalysis() {
+        if (anSource == null) return; String keep = anSource.getValue(); anPapers.clear(); List<String> labels = new ArrayList<>();
+        if (current != null) { anPapers.add(current); labels.add("Current paper in the editor"); }
+        for (Paper p : papers) { anPapers.add(p); labels.add("Saved #" + p.getPaperId() + "  " + p.getTitle() + " - " + p.getSubject()); }
+        anLoading = true; anSource.getItems().setAll(labels); if (keep != null && labels.contains(keep)) anSource.setValue(keep); else if (!labels.isEmpty()) anSource.setValue(labels.get(0)); else anSource.setValue(null); anLoading = false;
+        renderAnalysis();
+    }
+    private Label sh(String t) { Label l = new Label(t); l.getStyleClass().add("summary"); return l; }
+    private javafx.scene.Node bar(double pct, String color) {
+        Region r = new Region(); r.setPrefSize(Math.max(0, Math.min(100, pct)) * 2, 14); r.setMaxWidth(Region.USE_PREF_SIZE); r.setStyle("-fx-background-color:" + color + ";-fx-background-radius:4;");
+        StackPane t = new StackPane(r); t.setAlignment(Pos.CENTER_LEFT); t.setMinWidth(200); t.setPrefWidth(200); t.setMaxWidth(200); t.setStyle("-fx-background-color:#e0e3f3;-fx-background-radius:4;"); return t;
+    }
+    private void renderAnalysis() {
+        if (anLoading || anBody == null) return; anBody.getChildren().clear(); int i = anSource.getSelectionModel().getSelectedIndex();
+        if (i < 0 || i >= anPapers.size()) { anBody.getChildren().add(new Label("Generate or open a paper to analyse it.")); return; }
+        try {
+            PaperAnalysis a = intelSvc.analyze(anPapers.get(i));
+            HBox cards = new HBox(20, statCard(new Label("" + a.totalMarks()), "Total marks"), statCard(new Label("" + a.questionCount()), "Questions"),
+                statCard(new Label(Math.round(a.coveragePercent()) + "%"), "Syllabus covered (" + a.coveredCount() + " of " + a.syllabusSize() + " topics)"),
+                statCard(new Label(Math.round(a.estimatedMinutes()) + " min"), "Estimated time" + (a.availableMinutes() != null ? " of " + a.availableMinutes() : "") + " (estimate)")); cards.setAlignment(Pos.CENTER);
+            anBody.getChildren().add(cards);
+            VBox warn = new VBox(4, sh("WARNINGS"));
+            if (a.warnings().isEmpty()) warn.getChildren().add(new Label("No warnings: every checked measure is within your targets."));
+            for (String w : a.warnings()) { Label l = new Label("!  " + w); l.setWrapText(true); l.setStyle("-fx-text-fill:#b26a00;-fx-font-weight:bold;"); warn.getChildren().add(l); }
+            anBody.getChildren().add(warn);
+            // coverage heatmap
+            FlowPane heat = new FlowPane(8, 8); int max = a.topicMarks().values().stream().mapToInt(Integer::intValue).max().orElse(1);
+            List<Map.Entry<String, Integer>> es = new ArrayList<>(a.topicMarks().entrySet()); es.sort((x, y) -> y.getValue() - x.getValue());
+            for (Map.Entry<String, Integer> e : es) { double ratio = (double) e.getValue() / max; Color c = Color.WHITE.interpolate(Color.web("#3f51b5"), 0.15 + 0.85 * ratio); boolean out = a.outsideSyllabus().contains(e.getKey());
+                heat.getChildren().add(heatCell(e.getKey() + (out ? " (outside syllabus)" : ""), e.getValue() + " marks", c, ratio > 0.5, out ? "#ff9800" : "#9fa8da", e.getKey() + ": " + e.getValue() + " marks = " + Math.round(e.getValue() * 100.0 / Math.max(1, a.totalMarks())) + "% of the paper")); }
+            for (String t : a.uncovered()) heat.getChildren().add(heatCell(t, "not covered", Color.web("#ffebee"), false, "#e57373", t + ": not represented in this paper"));
+            anBody.getChildren().addAll(sh("SYLLABUS COVERAGE HEATMAP (darker = more marks, red = not covered)"), heat);
+            // difficulty
+            VBox diff = new VBox(6, sh("DIFFICULTY (share of marks is the main measure)"));
+            for (Difficulty d : Difficulty.values()) { int k = d.ordinal(); double off = Math.abs(a.diffMarkPercent()[k] - a.settings().target(d)); boolean bad = a.totalMarks() > 0 && off > a.settings().tolerance();
+                Label nm = new Label(d.name().charAt(0) + d.name().substring(1).toLowerCase()); nm.setPrefWidth(70);
+                Label tx = new Label(a.diffMarks()[k] + " marks (" + Math.round(a.diffMarkPercent()[k]) + "%)  |  " + a.diffCounts()[k] + " questions (" + Math.round(a.diffCountPercent()[k]) + "%)  |  target " + Math.round(a.settings().target(d)) + "%"); if (bad) tx.setStyle("-fx-text-fill:#b26a00;-fx-font-weight:bold;");
+                diff.getChildren().add(new HBox(10, nm, bar(a.diffMarkPercent()[k], bad ? "#ff9800" : "#3f51b5"), tx)); }
+            anBody.getChildren().add(diff);
+            VBox bl = new VBox(6, sh("BLOOM LEVELS (only classified questions are meaningful)"));
+            for (Bloom b : Bloom.values()) { int[] v = a.bloom().get(b); if (v[1] == 0 && b != Bloom.UNKNOWN) continue; double pc = a.totalMarks() == 0 ? 0 : v[0] * 100.0 / a.totalMarks(); Label nm = new Label(b.label()); nm.setPrefWidth(90);
+                bl.getChildren().add(new HBox(10, nm, bar(pc, b == Bloom.UNKNOWN ? "#9e9e9e" : "#00897b"), new Label(v[0] + " marks (" + Math.round(pc) + "%)  |  " + v[1] + " questions"))); }
+            anBody.getChildren().add(bl);
+            VBox sc = new VBox(4, sh("SECTIONS")); a.sections().forEach((n, v) -> sc.getChildren().add(new Label(n + ":  " + v[1] + " questions, " + v[0] + " marks"))); anBody.getChildren().add(sc);
+            Label tl = new Label("Time: " + Math.round(a.estimatedMinutes()) + " minutes in total. This is an ESTIMATE from a rule of thumb (1.5 min per mark, adjusted for difficulty); " + a.manualMinutesCount() + " of " + a.questionCount() + " questions use a time you entered yourself.");
+            tl.setWrapText(true); anBody.getChildren().addAll(sh("ESTIMATED TIME"), tl);
+            VBox sim = new VBox(8, sh("DUPLICATE AND SIMILAR QUESTIONS (warnings only - nothing is deleted)"));
+            if (a.similar().isEmpty()) sim.getChildren().add(new Label("None found."));
+            for (SimilarPair p : a.similar()) { Label l = new Label(levelText(p.level()) + ":  " + p.labelA() + " and " + p.labelB() + " - " + p.reason()); l.setWrapText(true); l.setMaxWidth(560); HBox row = new HBox(8, l);
+                if (p.idA() != null && p.idB() != null && !p.idA().equals(p.idB())) { for (String[] dcs : new String[][]{{"Duplicate", "DUPLICATE"}, {"Related but distinct", "RELATED_DISTINCT"}, {"Not related", "NOT_RELATED"}}) { Button b = new Button(dcs[0]); b.getStyleClass().add("ghost");
+                    b.setOnAction(e -> { try { intelSvc.decide(p.idA(), p.idB(), dcs[1]); renderAnalysis(); } catch (SQLException ex) { alert(ex.getMessage()); } }); row.getChildren().add(b); } }
+                sim.getChildren().add(row); }
+            anBody.getChildren().add(sim);
+        } catch (SQLException e) { alert("Could not analyse the paper: " + e.getMessage()); }
+    }
+    private String levelText(String l) { return switch (l) { case "EXACT" -> "Identical"; case "VERY_SIMILAR" -> "Very similar"; case "SAME_CONCEPT" -> "Same concept"; default -> "Confirmed duplicate"; }; }
+    private javafx.scene.Node heatCell(String name, String sub, Color bg, boolean light, String border, String tip) {
+        Label n = new Label(shorten(name, 40)); n.setWrapText(true); n.setMaxWidth(160); Label v = new Label(sub); String fg = light ? "white" : "#1a237e"; n.setStyle("-fx-text-fill:" + fg + ";-fx-font-weight:bold;"); v.setStyle("-fx-text-fill:" + fg + ";");
+        VBox c = new VBox(3, n, v); c.setPrefSize(170, 64); c.setPadding(new Insets(8)); c.setStyle("-fx-background-radius:8;-fx-border-radius:8;-fx-border-color:" + border + ";-fx-background-color:rgb(" + (int) (bg.getRed() * 255) + "," + (int) (bg.getGreen() * 255) + "," + (int) (bg.getBlue() * 255) + ");");
+        Tooltip.install(c, new Tooltip(tip)); return c;
+    }
+    private void analysisSettingsDialog() {
+        try {
+            AnalysisSettings st = intelSvc.settings(); String[] names = {"Easy target (% of marks)", "Medium target (%)", "Hard target (%)", "Allowed deviation (percentage points)", "One topic may take at most (% of marks)"};
+            double[] vals = {st.easy(), st.medium(), st.hard(), st.tolerance(), st.excessPercent()}; List<Spinner<Double>> sp = new ArrayList<>(); GridPane g = new GridPane(); g.setHgap(10); g.setVgap(8); g.setPadding(new Insets(12));
+            for (int k = 0; k < 5; k++) { Spinner<Double> s2 = new Spinner<>(0.0, 100.0, vals[k], 1.0); s2.setEditable(true); sp.add(s2); g.add(new Label(names[k]), 0, k); g.add(s2, 1, k); }
+            Dialog<ButtonType> d = new Dialog<>(); d.setTitle("Targets and thresholds"); style(d); d.getDialogPane().setContent(new VBox(8, g, new Label("The three difficulty targets must add up to 100."))); d.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
+            d.getDialogPane().lookupButton(ButtonType.OK).addEventFilter(ActionEvent.ACTION, ev -> { sp.forEach(x -> x.increment(0)); if (Math.abs(sp.get(0).getValue() + sp.get(1).getValue() + sp.get(2).getValue() - 100) > 0.5) { alert("Easy + Medium + Hard must add up to 100."); ev.consume(); } });
+            if (d.showAndWait().orElse(ButtonType.CANCEL) == ButtonType.OK) { intelSvc.setSettings(new AnalysisSettings(sp.get(0).getValue(), sp.get(1).getValue(), sp.get(2).getValue(), sp.get(3).getValue(), sp.get(4).getValue())); renderAnalysis(); refreshEditor(); }
+        } catch (SQLException e) { alert("Could not read or save the settings: " + e.getMessage()); }
+    }
+    private void syllabusDialog() {
+        try {
+            Set<String> active = intelSvc.syllabus(); Map<String, BooleanProperty> m = new LinkedHashMap<>(); topics.forEach(t -> m.put(t, new SimpleBooleanProperty(active.contains(t))));
+            ListView<String> lv = new ListView<>(topics); lv.setCellFactory(CheckBoxListCell.forListView(m::get)); lv.setPrefSize(660, 420);
+            Button all = new Button("Select all"), none = new Button("Select none"); all.getStyleClass().add("ghost"); none.getStyleClass().add("ghost"); all.setOnAction(e -> m.values().forEach(p -> p.set(true))); none.setOnAction(e -> m.values().forEach(p -> p.set(false)));
+            Dialog<ButtonType> d = new Dialog<>(); d.setTitle("Active syllabus topics"); style(d); d.getDialogPane().setContent(new VBox(8, new Label("Tick the topics in the syllabus for this exam. Coverage is measured against these only."), lv, new HBox(8, all, none)));
+            d.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
+            if (d.showAndWait().orElse(ButtonType.CANCEL) == ButtonType.OK) { Set<String> sel = new LinkedHashSet<>(); m.forEach((k, v) -> { if (v.get()) sel.add(k); }); intelSvc.setSyllabus(sel); renderAnalysis(); refreshEditor(); }
+        } catch (SQLException e) { alert("Could not read or save the syllabus: " + e.getMessage()); }
+    }
+    private void comparePapers() {
+        int i = anSource.getSelectionModel().getSelectedIndex(); if (i < 0) { alert("Choose a paper first."); return; }
+        List<String> others = new ArrayList<>(); for (int k = 0; k < anPapers.size(); k++) if (k != i) others.add(anSource.getItems().get(k));
+        if (others.isEmpty()) { alert("You need a second paper to compare. Save another paper first."); return; }
+        ChoiceDialog<String> cd = new ChoiceDialog<>(others.get(0), others); style(cd); cd.setHeaderText("Compare the selected paper with:");
+        cd.showAndWait().ifPresent(label -> { int j = anSource.getItems().indexOf(label);
+            try { String text = intelSvc.compare(anPapers.get(i), anPapers.get(j)).toText(); Dialog<ButtonType> d = new Dialog<>(); d.setTitle("Paper comparison"); style(d); d.setResizable(true);
+                TextArea ta = area(text, 24); ta.setEditable(false); ta.setPrefWidth(760); d.getDialogPane().setContent(ta); d.getDialogPane().getButtonTypes().add(ButtonType.CLOSE); d.showAndWait(); }
+            catch (SQLException e) { alert("Could not compare: " + e.getMessage()); } });
+    }
+    private Question bankQuestion(Integer id) { return id == null ? null : bank.stream().filter(q -> q.getQuestionId() == id).findFirst().orElse(null); }
+    private void duplicateCheckDialog() {
+        Dialog<ButtonType> d = new Dialog<>(); d.setTitle("Duplicate and similar questions"); style(d); d.setResizable(true); VBox list = new VBox(10); ScrollPane sp = new ScrollPane(list); sp.setFitToWidth(true); sp.setPrefSize(800, 520); Runnable[] load = new Runnable[1];
+        load[0] = () -> {
+            list.getChildren().clear();
+            try {
+                List<SimilarPair> ps = intelSvc.findBankDuplicates(new ArrayList<>(bank), 100);
+                list.getChildren().add(new Label(ps.isEmpty() ? "No duplicate or very similar questions found." : ps.size() + " pair(s) to check. Nothing is deleted automatically."));
+                for (SimilarPair p : ps) {
+                    Question qa = bankQuestion(p.idA()), qb = bankQuestion(p.idB()); if (qa == null || qb == null) continue;
+                    Label ta = new Label("#" + qa.getQuestionId() + ": " + shorten(qa.getQuestionContent().replace("\n", " "), 150)), tb = new Label("#" + qb.getQuestionId() + ": " + shorten(qb.getQuestionContent().replace("\n", " "), 150));
+                    for (Label l : List.of(ta, tb)) { l.setWrapText(true); l.setMaxWidth(730); }
+                    Label why = new Label(p.reason()); why.getStyleClass().add("sub"); HBox bt = new HBox(8); Button cmp = new Button("Compare"); cmp.getStyleClass().add("ghost");
+                    cmp.setOnAction(e -> { try { compareDialog(relatedSvc.forQuestion(qa), qb); } catch (SQLException ex) { alert(ex.getMessage()); } }); bt.getChildren().add(cmp);
+                    for (String[] dcs : new String[][]{{"Duplicate", "DUPLICATE"}, {"Related but distinct", "RELATED_DISTINCT"}, {"Not related", "NOT_RELATED"}}) { Button b = new Button(dcs[0]); b.getStyleClass().add("ghost");
+                        b.setOnAction(e -> { try { intelSvc.decide(qa.getQuestionId(), qb.getQuestionId(), dcs[1]); load[0].run(); } catch (SQLException ex) { alert(ex.getMessage()); } }); bt.getChildren().add(b); }
+                    VBox card = new VBox(6, chip(levelText(p.level()), "chip-marks"), ta, tb, why, bt); card.getStyleClass().add("qcard"); list.getChildren().add(card);
+                }
+            } catch (SQLException e) { list.getChildren().add(new Label("Could not check: " + e.getMessage())); }
+        };
+        load[0].run(); d.getDialogPane().setContent(sp); d.getDialogPane().getButtonTypes().add(ButtonType.CLOSE); d.showAndWait();
+    }
+
     /* ---------- Related questions ---------- */
     private void addToCurrent(Question q) {
         if (current == null) { alert("Open or generate a paper first, then add the question."); return; }
@@ -570,9 +736,9 @@ public class Main extends Application {
         PaperQuestion pq = current.getQuestions().get(i); Integer oid = pq.getOriginalQuestionId(); Set<String> manual = new LinkedHashSet<>(), excl = new LinkedHashSet<>();
         try {
             if (oid != null) { for (QuestionTagInfo t : tagSvc.tagsOf(oid)) if (t.source().equals("MANUAL")) manual.add(t.name()); excl.addAll(tagSvc.excludedNames(oid)); }
-            RelatedProbe p = relatedSvc.forText(oid == null ? 0 : oid, pq.getQuestionContent(), pq.getAnswerContent(), pq.getTopic(), pq.getMarks(), pq.getDifficulty(), manual, excl);
+            RelatedProbe p = relatedSvc.forText(oid == null ? 0 : oid, pq.getQuestionContent(), pq.getAnswerContent(), pq.getTopic(), pq.getMarks(), pq.getDifficulty(), manual, excl, pq.getBloom());
             Set<Integer> inPaper = current.getQuestions().stream().map(PaperQuestion::getOriginalQuestionId).filter(Objects::nonNull).collect(Collectors.toSet());
-            showRelated("Related to question " + (i + 1) + " of the paper", p, inPaper, this::addToCurrent, q -> { current.getQuestions().set(i, new PaperQuestion(q, pq.getSectionName())); refreshEditor(); });
+            showRelated("Related to question " + (i + 1) + " of the paper", p, inPaper, this::addToCurrent, q -> tryReplace(i, q));
         } catch (SQLException e) { alert("Could not find related questions: " + e.getMessage()); }
     }
     private void viewQuestion(Question q) {
@@ -595,7 +761,7 @@ public class Main extends Application {
     }
     private void weightsDialog() {
         try {
-            RelatedWeights w = relatedSvc.weights(); String[] names = {"Shared tags (max points)", "Same topic", "Shared keywords", "Text similarity", "Same Bloom level (Phase 4)", "Marks very different (penalty)", "Marked unrelated (penalty)", "Hide suggestions below"};
+            RelatedWeights w = relatedSvc.weights(); String[] names = {"Shared tags (max points)", "Same topic", "Shared keywords", "Text similarity", "Same Bloom level", "Marks very different (penalty)", "Marked unrelated (penalty)", "Hide suggestions below"};
             double[] vals = {w.tags(), w.topic(), w.keywords(), w.text(), w.bloom(), w.marksPenalty(), w.unrelatedPenalty(), w.minScore()};
             Dialog<ButtonType> d = new Dialog<>(); d.setTitle("Match score settings"); style(d); GridPane g = new GridPane(); g.setHgap(10); g.setVgap(8); g.setPadding(new Insets(12)); List<Spinner<Double>> sp = new ArrayList<>();
             for (int k = 0; k < names.length; k++) { Spinner<Double> s2 = new Spinner<>(0.0, 100.0, vals[k], 1.0); s2.setEditable(true); sp.add(s2); g.add(new Label(names[k]), 0, k); g.add(s2, 1, k); }
@@ -820,8 +986,8 @@ public class Main extends Application {
             Question ex = byText.get(ImportExportService.norm(r.question()));
             if (ex != null && mode == 0) { skipped++; continue; }
             if (!topics.contains(r.topic())) topics.add(r.topic());
-            if (ex != null && mode == 1) { ex.setAnswerContent(r.answer()); ex.setMarks(r.marks()); ex.setDifficulty(r.difficulty()); ex.setTopic(r.topic()); ex.getImagePaths().clear(); ex.getImagePaths().addAll(r.images()); touched.add(ex); updated++; }
-            else { Question q = new Question(editSvc.nextId(), r.question(), r.answer(), r.marks(), r.difficulty(), r.topic()); q.getImagePaths().addAll(r.images()); bank.add(q); byText.putIfAbsent(ImportExportService.norm(r.question()), q); touched.add(q); added++; }
+            if (ex != null && mode == 1) { ex.setAnswerContent(r.answer()); ex.setMarks(r.marks()); ex.setDifficulty(r.difficulty()); ex.setTopic(r.topic()); ex.getImagePaths().clear(); ex.getImagePaths().addAll(r.images()); ex.setBloom(r.bloom()); ex.setEstimatedMinutes(r.minutes()); touched.add(ex); updated++; }
+            else { Question q = new Question(editSvc.nextId(), r.question(), r.answer(), r.marks(), r.difficulty(), r.topic()); q.getImagePaths().addAll(r.images()); q.setBloom(r.bloom()); q.setEstimatedMinutes(r.minutes()); bank.add(q); byText.putIfAbsent(ImportExportService.norm(r.question()), q); touched.add(q); added++; }
         }
         saveBank(); retagQuietly(touched); refreshDash(); alert("Import finished: " + added + " added, " + updated + " updated, " + skipped + " skipped.");
     }

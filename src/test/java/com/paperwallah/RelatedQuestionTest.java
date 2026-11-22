@@ -69,6 +69,13 @@ class RelatedQuestionTest {
         RelatedProbe p = rs.forText(0, "What is a stack", "LIFO", "Data Structures", 2, Difficulty.EASY, Set.of("Manual"), Set.of());
         assertTrue(p.tags().containsAll(Set.of("Stack", "Manual"))); assertFalse(ids(rs.suggest(p, RelatedMode.SAME_CONCEPT, Set.of(), 5)).isEmpty());
     }
+    @Test void sameBloomLevelAddsPointsOnlyWhenClassified() throws Exception {
+        rs.setWeights(new RelatedWeights(0, 0, 0, 0, 5, 0, 0, 0));
+        assertTrue(suggest(1, RelatedMode.SAME_CONCEPT).related().stream().noneMatch(s -> s.score() > 0));
+        bank.get(0).setBloom(Bloom.APPLY); bank.get(1).setBloom(Bloom.APPLY); qs.sync(bank); rs.invalidate();
+        RelatedSuggestion s = suggest(1, RelatedMode.SAME_CONCEPT).related().stream().filter(x -> x.question().getQuestionId() == 2).findFirst().get();
+        assertEquals(5.0, s.score(), 0.001); assertTrue(String.join(" ", s.reasons()).contains("same Bloom level"));
+    }
     @Test void textIndexCosineAndNormalisation() {
         TextIndex idx = new TextIndex(bank);
         assertEquals(1.0, TextIndex.cosine(idx.vectorOf("stack push pop"), idx.vectorOf("stack push pop")), 0.001);

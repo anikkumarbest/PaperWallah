@@ -23,5 +23,14 @@ public class TopicDAO {
     public void delete(String name) throws SQLException {
         try (PreparedStatement p = db.conn().prepareStatement("DELETE FROM topics WHERE name=?")) { p.setString(1, name); p.executeUpdate(); }
     }
+    public Set<String> syllabus() throws SQLException {
+        Set<String> out = new LinkedHashSet<>();
+        try (Statement s = db.conn().createStatement(); ResultSet r = s.executeQuery("SELECT name FROM topics WHERE in_syllabus=1 ORDER BY id")) { while (r.next()) out.add(r.getString(1)); }
+        return out;
+    }
+    public void setSyllabus(Set<String> names) throws SQLException {
+        try (Statement s = db.conn().createStatement()) { s.executeUpdate("UPDATE topics SET in_syllabus=0"); }
+        try (PreparedStatement p = db.conn().prepareStatement("UPDATE topics SET in_syllabus=1 WHERE name=?")) { for (String n : names) { p.setString(1, n); p.addBatch(); } p.executeBatch(); }
+    }
     public int count() throws SQLException { try (Statement s = db.conn().createStatement(); ResultSet r = s.executeQuery("SELECT COUNT(*) FROM topics")) { return r.getInt(1); } }
 }
