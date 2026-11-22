@@ -17,7 +17,7 @@ It works **fully offline**. There is no database server, no internet connection 
 | **Generate – by total marks** | Enter a total (for example 50) and tick the allowed question marks. The app picks the most even split of question counts and chooses random, non-repeating questions. |
 | **Generate – by blueprint** | Define sections as rows: name, number of questions, marks each, topics and difficulty. A live message shows whether the sections add up to your target total. |
 | **Multiple topics** | Both generation modes allow one, several or all topics. |
-| **Paper Editor** | Move questions up and down (animated), edit, replace from the bank, remove, add manual questions, edit the paper header, and rename or merge sections. |
+| **Paper Editor** | Drag and drop questions to reorder them or move them between sections, edit, replace from the bank, remove, add manual questions, edit the paper header, and rename or merge sections. |
 | **Smart edit saving** | When you change a bank question inside a paper you choose: *correct the existing question*, *create a new question*, or *keep the change in this paper only*. |
 | **Saved Papers** | Papers are saved as separate copies, so later changes to the bank never alter an old paper. |
 | **Print Preview** | Question Paper, Answer Key and Blueprint, with a page border, centred header, images and page numbers. Print to any printer or to PDF. |
@@ -109,7 +109,7 @@ The **Analysis** tab checks any paper (the one in the editor or a saved one). Ev
 4. **Paper Editor** – adjust the paper:
    - **Edit header** (college, exam title, subject, duration, instructions)
    - **Edit sections** (rename or merge)
-   - ▲ Up / ▼ Down, **Edit**, **Replace**, **Remove** on each question
+   - **Drag** a question by its ≡ handle to reorder it (drop it on another section to move it there), plus **Edit**, **Replace**, **Related** and **Remove** on each question
    - **Add manual question**
    - **Save paper**
 5. **Print Preview** – switch between Question Paper, Answer Key and Blueprint, then **Print**.

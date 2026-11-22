@@ -21,7 +21,13 @@ import javafx.collections.transformation.FilteredList;
 import javafx.event.ActionEvent;
 import javafx.geometry.*;
 import javafx.print.PrinterJob;
+import javafx.scene.Cursor;
 import javafx.scene.Scene;
+import javafx.scene.SnapshotParameters;
+import javafx.scene.input.ClipboardContent;
+import javafx.scene.input.DragEvent;
+import javafx.scene.input.Dragboard;
+import javafx.scene.input.TransferMode;
 import javafx.scene.control.*;
 import javafx.scene.control.cell.CheckBoxListCell;
 import javafx.scene.image.*;
@@ -49,7 +55,8 @@ public class Main extends Application {
     private Paper current, printPaper;
     private Stage stage;
     private TabPane tabs;
-    private boolean animating;
+    private int dragIndex = -1; private double dragSceneY; private Timeline autoScroll; private ScrollPane editorScroll;
+    private final Label endZone = new Label("Drop here to move to the end of the paper");
     private final VBox editorBox = new VBox(8), pv = new VBox(6), bpRows = new VBox(6);
     private final List<VBox> cards = new ArrayList<>();
     private final List<Row> rows = new ArrayList<>();
@@ -336,7 +343,8 @@ public class Main extends Application {
             } catch (NumberFormatException ex) { alert("Total marks must be a whole number."); }
         });
         HBox r1 = new HBox(8, new Label("Total marks"), total), r2 = new HBox(8, new Label("Topics"), tbA);
-        VBox a = new VBox(16, r1, new Label("Allowed question marks"), mk, r2, gA); a.setAlignment(Pos.CENTER); a.setPadding(new Insets(20));
+        VBox card = new VBox(14, r1, new Label("Allowed question marks"), mk, r2, gA); card.getStyleClass().add("detail"); card.setAlignment(Pos.CENTER); card.setMaxWidth(640); card.setPadding(new Insets(20));
+        VBox a = new VBox(card); a.setAlignment(Pos.TOP_CENTER); a.setPadding(new Insets(16));
         // Mode B
         if (rows.isEmpty()) { addRow("Section A", 10, 1); addRow("Section B", 5, 3); addRow("Section C", 5, 5); }
         HBox head = new HBox(8); head.setAlignment(Pos.CENTER);
@@ -368,7 +376,11 @@ public class Main extends Application {
 
     /* ---------- Paper editor (cards + move animation) ---------- */
     private javafx.scene.Node editorTab() {
-        editorBox.setPadding(new Insets(6)); ScrollPane sp = new ScrollPane(editorBox); sp.setFitToWidth(true); VBox.setVgrow(sp, Priority.ALWAYS);
+        editorBox.setPadding(new Insets(6)); ScrollPane sp = new ScrollPane(editorBox); sp.setFitToWidth(true);
+        editorScroll = sp; sp.addEventFilter(DragEvent.DRAG_OVER, ev -> dragSceneY = ev.getSceneY());
+        endZone.setMaxWidth(Double.MAX_VALUE); endZone.setAlignment(Pos.CENTER); endZone.setPrefHeight(44); endZone.setOpacity(0); endZone.setStyle("-fx-border-color:#5c6bc0;-fx-border-style:dashed;-fx-border-radius:8;-fx-text-fill:#3f51b5;");
+        endZone.setOnDragOver(ev -> { if (dragIndex >= 0) { ev.acceptTransferModes(TransferMode.MOVE); ev.consume(); } });
+        endZone.setOnDragDropped(ev -> { if (dragIndex < 0 || current == null || current.getQuestions().isEmpty()) return; List<PaperQuestion> l = current.getQuestions(); moveDragged(l.size() - 1, false, l.get(l.size() - 1).getSectionName()); ev.setDropCompleted(true); ev.consume(); }); VBox.setVgrow(sp, Priority.ALWAYS);
         Button hdr = new Button("Edit header"), secs = new Button("Edit sections"), man = new Button("Add manual question"), save = new Button("Save paper"), prt = new Button("Print preview");
         hdr.setOnAction(e -> editHeader()); secs.setOnAction(e -> editSections());
         man.setOnAction(e -> {
@@ -399,35 +411,61 @@ public class Main extends Application {
         for (int i = 0; i < qs.size(); i++) {
             PaperQuestion q = qs.get(i);
             if (!q.getSectionName().equals(sec)) {
-                sec = q.getSectionName(); final String sn = sec;
+                sec = q.getSectionName(); final String sn = sec; final int first = i;
                 Label h = new Label(sn + "   (" + qs.stream().filter(x -> x.getSectionName().equals(sn)).mapToInt(PaperQuestion::getMarks).sum() + " marks)");
-                h.getStyleClass().add("sec-head"); h.setMaxWidth(Double.MAX_VALUE); editorBox.getChildren().add(h);
+                h.getStyleClass().add("sec-head"); h.setMaxWidth(Double.MAX_VALUE);
+                h.setOnDragOver(e -> { if (dragIndex >= 0) { e.acceptTransferModes(TransferMode.MOVE); e.consume(); } });
+                h.setOnDragDropped(e -> { if (dragIndex < 0) return; moveDragged(first, true, sn); e.setDropCompleted(true); e.consume(); });
+                editorBox.getChildren().add(h);
             }
             VBox c = qCard(i, q); cards.add(c); editorBox.getChildren().add(c);
         }
+        if (!qs.isEmpty()) editorBox.getChildren().add(endZone);
     }
     private VBox qCard(int i, PaperQuestion q) {
-        HBox chips = new HBox(6, chip("Q" + (i + 1), null), chip(q.getMarks() + (q.getMarks() == 1 ? " mark" : " marks"), "chip-marks"), diffChip(q.getDifficulty()), chip(shorten(q.getTopic(), 40), null));
+        Label grip = new Label("≡  Drag"); grip.getStyleClass().add("grip"); grip.setCursor(Cursor.OPEN_HAND);
+        Tooltip.install(grip, new Tooltip("Drag to reorder. Drop onto another section to move the question into it."));
+        HBox chips = new HBox(6, grip, chip("Q" + (i + 1), null), chip(q.getMarks() + (q.getMarks() == 1 ? " mark" : " marks"), "chip-marks"), diffChip(q.getDifficulty()), chip(shorten(q.getTopic(), 40), null)); chips.setAlignment(Pos.CENTER_LEFT);
         Label body = new Label(shorten(q.getQuestionContent().strip(), 320)); body.setWrapText(true); body.setFont(Font.font("Monospaced", 13));
         HBox imgs = new HBox(6); for (String p : q.getImagePaths()) imgs.getChildren().add(thumb(p, 48));
-        Button up = new Button("▲ Up"), dn = new Button("▼ Down"), ed = new Button("Edit"), rp = new Button("Replace"), rl = new Button("Related"), rm = new Button("Remove"); rm.getStyleClass().add("danger");
-        up.setOnAction(e -> move(i, -1)); dn.setOnAction(e -> move(i, 1)); ed.setOnAction(e -> editQuestion(i)); rp.setOnAction(e -> replaceQuestion(i)); rl.setOnAction(e -> relatedForPaperQuestion(i));
+        Button ed = new Button("Edit"), rp = new Button("Replace"), rl = new Button("Related"), rm = new Button("Remove"); rm.getStyleClass().add("danger");
+        ed.setOnAction(e -> editQuestion(i)); rp.setOnAction(e -> replaceQuestion(i)); rl.setOnAction(e -> relatedForPaperQuestion(i));
         rm.setOnAction(e -> { if (confirm("Remove this question from the paper?")) { current.getQuestions().remove(i); refreshEditor(); } });
-        HBox bt = new HBox(8, up, dn, ed, rp, rl, rm); bt.setAlignment(Pos.CENTER_RIGHT);
-        VBox c = new VBox(8, chips, body); if (!imgs.getChildren().isEmpty()) c.getChildren().add(imgs); c.getChildren().add(bt); c.getStyleClass().add("qcard"); return c;
+        HBox bt = new HBox(8, ed, rp, rl, rm); bt.setAlignment(Pos.CENTER_RIGHT);
+        VBox c = new VBox(8, chips, body); if (!imgs.getChildren().isEmpty()) c.getChildren().add(imgs); c.getChildren().add(bt); c.getStyleClass().add("qcard");
+        grip.setOnDragDetected(e -> {
+            Dragboard db2 = c.startDragAndDrop(TransferMode.MOVE); ClipboardContent cc = new ClipboardContent(); cc.putString("question " + i); db2.setContent(cc);
+            SnapshotParameters sp2 = new SnapshotParameters(); sp2.setFill(Color.TRANSPARENT); db2.setDragView(c.snapshot(sp2, null), 24, 16);
+            dragIndex = i; c.setOpacity(0.35); endZone.setOpacity(1); startAutoScroll(); e.consume();
+        });
+        c.setOnDragDone(e -> { c.setOpacity(1); dragIndex = -1; endZone.setOpacity(0); stopAutoScroll(); });
+        c.setOnDragOver(e -> {
+            if (dragIndex < 0) return; e.acceptTransferModes(TransferMode.MOVE); boolean before = e.getY() < c.getHeight() / 2;
+            c.setStyle(before ? "-fx-border-color:#e53935 #d6daf0 #d6daf0 #d6daf0;-fx-border-width:5 1 1 1;" : "-fx-border-color:#d6daf0 #d6daf0 #e53935 #d6daf0;-fx-border-width:1 1 5 1;"); e.consume();
+        });
+        c.setOnDragExited(e -> c.setStyle(null));
+        c.setOnDragDropped(e -> { if (dragIndex < 0) return; boolean before = e.getY() < c.getHeight() / 2; c.setStyle(null); moveDragged(i, before, q.getSectionName()); e.setDropCompleted(true); e.consume(); });
+        return c;
     }
-    /** Slides the two neighbouring cards past each other, then commits the swap. */
-    private void move(int i, int dir) {
-        int j = i + dir; if (animating || current == null || j < 0 || j >= cards.size()) return;
-        int lo = Math.min(i, j), hi = Math.max(i, j); VBox a = cards.get(lo), b = cards.get(hi);
-        Bounds ba = a.getBoundsInParent(), bb = b.getBoundsInParent();
-        TranslateTransition ta = new TranslateTransition(Duration.millis(320), a), tb = new TranslateTransition(Duration.millis(320), b);
-        ta.setToY(bb.getMaxY() - ba.getMaxY()); tb.setToY(ba.getMinY() - bb.getMinY()); ta.setInterpolator(Interpolator.EASE_BOTH); tb.setInterpolator(Interpolator.EASE_BOTH);
-        (dir < 0 ? b : a).toFront();
-        ParallelTransition pt = new ParallelTransition(ta, tb); animating = true;
-        pt.setOnFinished(e -> { Collections.swap(current.getQuestions(), lo, hi); animating = false; refreshEditor(); });
-        pt.play();
+    /** Moves the dragged question next to the target card (or to the start of a section). Dropping into another section also moves the question into that section. */
+    private void moveDragged(int target, boolean before, String section) {
+        int from = dragIndex; dragIndex = -1; endZone.setOpacity(0); stopAutoScroll();
+        if (current == null) return; List<PaperQuestion> l = current.getQuestions(); if (from < 0 || from >= l.size()) return;
+        PaperQuestion item = l.remove(from); int pos = before ? target : target + 1; if (from < pos) pos--; pos = Math.max(0, Math.min(l.size(), pos)); l.add(pos, item);
+        item.setSectionName(section); refreshEditor();
+        if (pos < cards.size()) { FadeTransition ft = new FadeTransition(Duration.millis(500), cards.get(pos)); ft.setFromValue(0.25); ft.setToValue(1.0); ft.play(); }
     }
+    /** While dragging near the top or bottom edge of the list, scroll it. */
+    private void startAutoScroll() {
+        stopAutoScroll();
+        autoScroll = new Timeline(new KeyFrame(Duration.millis(30), e -> {
+            if (editorScroll == null) return; Bounds b = editorScroll.localToScene(editorScroll.getBoundsInLocal()); double d = 0;
+            if (dragSceneY < b.getMinY() + 50) d = -0.015; else if (dragSceneY > b.getMaxY() - 50) d = 0.015;
+            if (d != 0) editorScroll.setVvalue(Math.max(0, Math.min(1, editorScroll.getVvalue() + d)));
+        }));
+        autoScroll.setCycleCount(Animation.INDEFINITE); autoScroll.play();
+    }
+    private void stopAutoScroll() { if (autoScroll != null) { autoScroll.stop(); autoScroll = null; } }
     private void editQuestion(int i) {
         PaperQuestion pq = current.getQuestions().get(i);
         Draft d = new Draft(); d.q = pq.getQuestionContent(); d.a = pq.getAnswerContent(); d.topic = pq.getTopic(); d.marks = pq.getMarks(); d.d = pq.getDifficulty(); d.section = pq.getSectionName(); d.bloom = pq.getBloom(); d.minutes = pq.getEstimatedMinutes(); d.imgs = new ArrayList<>(pq.getImagePaths());
