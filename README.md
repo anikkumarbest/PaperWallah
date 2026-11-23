@@ -109,6 +109,16 @@ The **Analysis** tab checks any paper (the one in the editor or a saved one). Ev
 - **Bank Health:** a score out of 100 made of six components with adjustable weights: topic coverage, questions per topic, difficulty balance, duplicate rate, Bloom distribution, and answers/tags completeness. Every component shows its points and how it was calculated, followed by recommendations such as "Add questions for topics with no coverage". The duplicate check runs in the background.
 - **Backup and restore (Database tab):** **Back up now** saves a timestamped copy in the `backups` folder, **Back up to...** lets you choose where, and every backup is checked afterwards. **Restore from backup...** checks the file first (integrity, PaperWallah tables, not made by a newer version), shows what it contains, asks for confirmation, saves a safety copy of your current data, and only then replaces it. If a restore fails the safety copy is put back. When the database needs upgrading, an automatic copy is made first (you can switch this off). Backups use SQLite's own safe copy, so the live WAL files are never copied by hand.
 
+## Print designs
+
+The Print Preview tab shows exactly what will be printed. Choose the **Document**:
+
+- **Question Paper:** centred college, title and subject; a ruled bar with *Time* and *Maximum Marks*; an optional Name / Roll No. line; a boxed instructions block; a shaded bar for each section with its marks (for example "5 x 3 = 15 marks"); numbered questions with the marks in a right-hand column; multiple-choice options laid out in two columns when they are short; code shown in a shaded monospace box; images below the question; and an end-of-paper line.
+- **Answer Key:** a ruled table per section (Q.No., answer or marking points, marks) and the total.
+- **Blueprint:** a summary table (total marks, questions, sections, syllabus coverage, estimated time) followed by tables for the section-wise structure (topics, difficulty, Bloom level, questions, marks each, totals), topic-wise distribution, difficulty distribution, Bloom levels (each with a share bar) and estimated time per section.
+
+Options: text size (Small, Normal, Large), page border, a Name / Roll No. line, and a footer with the title and "Page x of y". Section headings are kept on the same page as their first question. To save a PDF, print to a PDF printer such as "Microsoft Print to PDF".
+
 ## Quick start guide
 
 1. **Question Bank** – browse the starting questions, or press **Add question** to create your own.

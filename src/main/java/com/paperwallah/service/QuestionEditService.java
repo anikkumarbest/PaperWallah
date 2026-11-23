@@ -12,7 +12,7 @@ public class QuestionEditService {
             case CORRECT_EXISTING -> {
                 Question q = pq.getOriginalQuestionId() == null ? null : bank.stream().filter(x -> x.getQuestionId() == pq.getOriginalQuestionId()).findFirst().orElse(null);
                 if (q == null) { addAsNew(pq); return; }
-                q.setQuestionContent(pq.getQuestionContent()); q.setAnswerContent(pq.getAnswerContent()); q.setMarks(pq.getMarks()); q.setBloom(pq.getBloom()); q.setEstimatedMinutes(pq.getEstimatedMinutes());
+                q.setQuestionContent(pq.getQuestionContent()); q.setAnswerContent(pq.getAnswerContent()); q.setMarks(pq.getMarks()); q.setTopic(pq.getTopic()); q.setDifficulty(pq.getDifficulty()); q.setBloom(pq.getBloom()); q.setEstimatedMinutes(pq.getEstimatedMinutes());
             }
             case CREATE_NEW -> addAsNew(pq);
             case PAPER_ONLY -> { }

@@ -29,6 +29,8 @@ public class PaperQuestion implements Serializable {
     public int getMarks() { return marks; }
     public void setMarks(int m) { marks = m; }
     public String getTopic() { return topic; }
+    public void setTopic(String t) { topic = t; }
+    public void setDifficulty(Difficulty d) { difficulty = d; }
     public Difficulty getDifficulty() { return difficulty; }
     public String getSectionName() { return sectionName; }
     public void setSectionName(String s) { sectionName = s; }

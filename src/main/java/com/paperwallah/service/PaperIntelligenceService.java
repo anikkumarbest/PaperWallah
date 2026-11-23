@@ -18,6 +18,14 @@ public class PaperIntelligenceService {
     public void setSyllabus(Set<String> names) throws SQLException { db.tx(c -> { topics.setSyllabus(names); return null; }); }
     public PaperAnalysis analyze(Paper p) throws SQLException { return PaperAnalyzer.analyze(p, settings(), syllabus(), qtd.allNames(), dups.all()); }
     public PaperComparator.Comparison compare(Paper a, Paper b) throws SQLException { return PaperComparator.compare(analyze(a), analyze(b), settings().tolerance()); }
+    public record DupInputs(Map<Integer, Set<String>> tags, Map<String, String> decisions) {}
+    /** Reads what the duplicate check needs; the check itself (detectBank) needs no database and can run on a worker thread. */
+    public DupInputs dupInputs() throws SQLException { return new DupInputs(qtd.allNames(), dups.all()); }
+    public static List<SimilarPair> detectBank(List<Question> bank, DupInputs in, int limit) {
+        List<SimilarityDetector.Item> items = new ArrayList<>();
+        for (Question q : bank) items.add(new SimilarityDetector.Item("#" + q.getQuestionId(), q.getQuestionId(), q.getQuestionContent(), q.getAnswerContent(), q.getTopic()));
+        return SimilarityDetector.detect(items, in.tags(), in.decisions(), limit);
+    }
     public List<SimilarPair> findBankDuplicates(List<Question> bank, int limit) throws SQLException {
         List<SimilarityDetector.Item> items = new ArrayList<>();
         for (Question q : bank) items.add(new SimilarityDetector.Item("#" + q.getQuestionId(), q.getQuestionId(), q.getQuestionContent(), q.getAnswerContent(), q.getTopic()));
