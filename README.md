@@ -99,6 +99,16 @@ The **Analysis** tab checks any paper (the one in the editor or a saved one). Ev
 - **Compare two papers:** total marks, question count, section structure, topic-wise marks, difficulty, Bloom, estimated time and shared questions are compared with a tolerance. Matching totals alone never make two papers "equivalent", and the report says so.
 - **Replacing a question:** the Replace button now has rules: same marks (on by default), same topic, same difficulty, same Bloom level, in **strict** mode (every ticked rule must hold) or **flexible** mode (other questions are shown, with the broken rule flagged). Questions already in the paper are never offered, the section is kept, and the analysis updates straight away. Replacements made from the Related panel follow the same rules.
 
+## Sections, versions and usage (Phase 5)
+
+- **Manage sections** (Paper Editor): a friendly window to **add** a section, **rename** it (edit the name and press Enter; naming it like another section merges them), **reorder** sections with the arrows, and **delete** one. Deleting a section that has questions asks whether to move them to another section or delete them. **Cancel** undoes everything done in the window. Empty sections are kept and saved, and you can drag questions onto their heading.
+- **Equivalent versions:** on the Generate tab set *Versions* to 2-6 to build Paper A, B, C... from one blueprint. Every version has the same total marks and section structure; versions 2 onwards are the best of many random attempts at matching Paper A's topic-wise marks, difficulty mix, Bloom mix and estimated time. Questions are not shared between versions unless the bank is too small (you are told). A comparison report and warnings are shown, and you can save all versions as separate papers. Answer options are plain text in the question, so they are not shuffled.
+- **Never Repeat:** tick *Never repeat* on the Generate tab and choose a number of days. Questions used in a paper marked as used within that time are left out. If that leaves too few questions you are told how many were excluded.
+- **Mark as used:** usage is recorded only when you press **Mark as used** in the Paper Editor (the paper must be saved). Previewing, printing or saving a draft records nothing. **Unmark as used** (Saved Papers) removes the record. Each question's details show its usage history (count, last used, papers).
+- **Version history:** every **Save paper** that changes the paper creates a numbered version with an automatic summary (for example "+1 question; 2 moved to another section; total marks 50 -> 52"). Open **Version history** from the editor or Saved Papers to compare two versions (or one against the latest) or **restore** one. Restoring creates a new version, and old versions are never changed. Deleting a paper deletes its versions.
+- **Bank Health:** a score out of 100 made of six components with adjustable weights: topic coverage, questions per topic, difficulty balance, duplicate rate, Bloom distribution, and answers/tags completeness. Every component shows its points and how it was calculated, followed by recommendations such as "Add questions for topics with no coverage". The duplicate check runs in the background.
+- **Backup and restore (Database tab):** **Back up now** saves a timestamped copy in the `backups` folder, **Back up to...** lets you choose where, and every backup is checked afterwards. **Restore from backup...** checks the file first (integrity, PaperWallah tables, not made by a newer version), shows what it contains, asks for confirmation, saves a safety copy of your current data, and only then replaces it. If a restore fails the safety copy is put back. When the database needs upgrading, an automatic copy is made first (you can switch this off). Backups use SQLite's own safe copy, so the live WAL files are never copied by hand.
+
 ## Quick start guide
 
 1. **Question Bank** – browse the starting questions, or press **Add question** to create your own.
@@ -181,6 +191,7 @@ PaperWallah/
 - no valid combination (for example 7 marks using only 4- and 6-mark questions)
 - not enough questions in the bank
 - blueprint total mismatch
+- Phase 5: usage history and Never Repeat, version history and restore, section management, equivalent versions, bank health score, backup validation and restore
 - paper intelligence: coverage, difficulty percentages, time estimate and duration parsing, duplicate detection and decisions, equivalence comparison, replacement constraints, Bloom hints, persistence of the new fields
 - related questions: weighted scoring and explanations, configurable weights, duplicates, difficulty modes, feedback, TF-IDF cosine
 - tagging: whole-word matching, phrases, prefix, priority and longest-phrase conflicts, question and answer both analysed, manual tags and exclusions surviving re-tagging, disabled rules, merge, starter rules

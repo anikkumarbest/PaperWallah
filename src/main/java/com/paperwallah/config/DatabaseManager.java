@@ -22,6 +22,7 @@ public class DatabaseManager implements AutoCloseable {
         new DatabaseMigrator(this).migrate();
     }
     public Path file() { return file; }
+    public static int latestSchemaVersion() { return DatabaseMigrator.latest(); }
     public Connection conn() { return conn; }
     public int schemaVersion() throws SQLException {
         try (Statement s = conn.createStatement(); ResultSet r = s.executeQuery("SELECT COALESCE(MAX(version),0) FROM schema_version")) { return r.getInt(1); }

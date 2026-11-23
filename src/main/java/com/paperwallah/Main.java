@@ -45,7 +45,9 @@ public class Main extends Application {
     private TextArea dbInfo;
     private TaggingService tagSvc;
     private RelatedQuestionService relatedSvc;
-    private PaperIntelligenceService intelSvc;
+    private PaperIntelligenceService intelSvc; private UsageService usageSvc; private PaperVersionService versionSvc; private BankHealthService healthSvc;
+    private CheckBox nrCheck; private Spinner<Integer> nrDays, verSpin; private int excludedByCooldown;
+    private VBox healthBody; private Label healthStatus;
     private ListView<Tag> tagList; private TableView<TagRule> ruleTable; private Map<Integer, Integer> tagCounts = new HashMap<>();
     private final ObservableList<Question> bank = FXCollections.observableArrayList();
     private final ObservableList<String> topics = FXCollections.observableArrayList();
@@ -92,8 +94,8 @@ public class Main extends Application {
             a.showAndWait(); Platform.exit(); return;
         }
         tabs = new TabPane(tab("Dashboard", dashTab()), tab("Question Bank", bankTab()), tab("Generate", genTab()),
-            tab("Paper Editor", editorTab()), tab("Saved Papers", savedTab()), tab("Print Preview", printTab()), tab("Analysis", analysisTab()), tab("Tags", tagTab()), tab("Database", dbTab()));
-        tabs.getSelectionModel().selectedItemProperty().addListener((o, a, b) -> { refreshDash(); refreshAnalysis(); });
+            tab("Paper Editor", editorTab()), tab("Saved Papers", savedTab()), tab("Print Preview", printTab()), tab("Analysis", analysisTab()), tab("Bank Health", healthTab()), tab("Tags", tagTab()), tab("Database", dbTab()));
+        tabs.getSelectionModel().selectedItemProperty().addListener((o, a, b) -> { refreshDash(); refreshAnalysis(); if (b != null && "Bank Health".equals(b.getText())) refreshHealth(); });
         refreshDash();
         Scene sc = new Scene(tabs, 1120, 740); sc.getStylesheets().add(css);
         s.setScene(sc); s.setTitle("PaperWallah"); s.show();
@@ -110,13 +112,20 @@ public class Main extends Application {
         Path dir = DatabaseManager.defaultDataDir();
         db = new DatabaseManager(dir.resolve("PaperWallah.db")); db.open();
         st = new StorageService(dir.resolve("images"));
-        topicSvc = new TopicService(db); questionSvc = new QuestionService(db); paperSvc = new PaperService(db);
+        initServices();
         firstReport = new LegacyMigrator(db, Paths.get("PaperWallah", "data"), dir).runIfNeeded();
         reloadAll();
-        tagSvc = new TaggingService(db);
         if (tagSvc.seedStarterIfNeeded()) tagSvc.retag(new ArrayList<>(bank), null);
-        relatedSvc = new RelatedQuestionService(db, tagSvc);
-        intelSvc = new PaperIntelligenceService(db);
+    }
+    private void initServices() {
+        topicSvc = new TopicService(db); questionSvc = new QuestionService(db); paperSvc = new PaperService(db); tagSvc = new TaggingService(db);
+        relatedSvc = new RelatedQuestionService(db, tagSvc); intelSvc = new PaperIntelligenceService(db); usageSvc = new UsageService(db); versionSvc = new PaperVersionService(db); healthSvc = new BankHealthService(db, intelSvc);
+    }
+    private void info(String m) { Alert a = new Alert(Alert.AlertType.INFORMATION, m); style(a); a.showAndWait(); }
+    private Stage progressStage(String msg, Task<?> task) {
+        ProgressBar pb = new ProgressBar(0); pb.setPrefWidth(360); pb.progressProperty().bind(task.progressProperty());
+        Stage ps = new Stage(); ps.initOwner(stage); ps.initModality(Modality.APPLICATION_MODAL); ps.setTitle("Working"); ps.setOnCloseRequest(ev -> ev.consume());
+        VBox box = new VBox(12, new Label(msg), pb); box.setPadding(new Insets(20)); box.setAlignment(Pos.CENTER); Scene sc = new Scene(box); sc.getStylesheets().add(css); ps.setScene(sc); return ps;
     }
     private void reloadAll() throws SQLException { topics.setAll(topicSvc.load()); bank.setAll(questionSvc.loadAll()); papers.setAll(paperSvc.loadAll()); }
     /** On a failed save the in-memory lists are reloaded from the database so screen and data never disagree. */
@@ -282,7 +291,7 @@ public class Main extends Application {
         for (Text t : List.of(qt, at)) { t.setFont(Font.font("Monospaced", 13)); t.setWrappingWidth(420); }
         box.getChildren().addAll(new HBox(6, chip("#" + q.getQuestionId(), null), chip(q.getMarks() + " marks", "chip-marks"), diffChip(q.getDifficulty()), chip("Bloom: " + q.getBloom().label(), null), chip(TimeEstimator.fmt(TimeEstimator.effective(q.getMarks(), q.getDifficulty(), q.getEstimatedMinutes())) + " min" + (q.getEstimatedMinutes() == null ? " (est.)" : ""), null)), chip(q.getTopic(), null), qh, qt);
         for (String p : q.getImagePaths()) box.getChildren().add(bigImg(p, 420));
-        box.getChildren().addAll(new Separator(), ah, at, tagRow(q), relatedPreview(q));
+        box.getChildren().addAll(new Separator(), ah, at, tagRow(q), usagePanel(q), relatedPreview(q));
     }
     private javafx.scene.Node bankTab() {
         FilteredList<Question> shown = new FilteredList<>(bank, x -> true);
@@ -329,6 +338,9 @@ public class Main extends Application {
     private javafx.scene.Node genTab() {
         TextField college = new TextField(), title = new TextField("Examination"), subject = new TextField(); college.setPromptText("College / institution");
         HBox hdr = new HBox(8, new Label("College"), college, new Label("Title"), title, new Label("Subject"), subject);
+        nrCheck = new CheckBox("Never repeat: skip questions used in the last"); nrDays = new Spinner<>(1, 3650, 180); nrDays.setEditable(true); nrDays.setPrefWidth(90);
+        verSpin = new Spinner<>(1, 6, 1); verSpin.setPrefWidth(70);
+        HBox optsRow = new HBox(10, nrCheck, nrDays, new Label("days"), new Label("      Versions"), verSpin, new Label("(2 or more builds equivalent Paper A, B, C...)"));
         // Mode A
         TextField total = new TextField("50"); total.setPrefWidth(80);
         HBox mk = new HBox(14); mk.setAlignment(Pos.CENTER); List<CheckBox> cbs = new ArrayList<>();
@@ -365,13 +377,51 @@ public class Main extends Application {
         VBox b = new VBox(12, head, bpRows, tr, gB); b.setAlignment(Pos.TOP_CENTER); b.setPadding(new Insets(16));
         ScrollPane bs = new ScrollPane(b); bs.setFitToWidth(true); tr.setAlignment(Pos.CENTER);
         TabPane modes = new TabPane(tab("By total marks", a), tab("By blueprint", bs)); VBox.setVgrow(modes, Priority.ALWAYS);
-        return titled("Generate Paper", hdr, modes);
+        return titled("Generate Paper", hdr, optsRow, modes);
     }
+    /** The bank without recently used questions when Never Repeat is ticked. */
+    private List<Question> generationPool() {
+        List<Question> pool = new ArrayList<>(bank); excludedByCooldown = 0;
+        if (nrCheck != null && nrCheck.isSelected()) {
+            nrDays.increment(0);
+            try { Set<Integer> recent = usageSvc.recentlyUsed(nrDays.getValue(), java.time.LocalDate.now()); int before = pool.size(); pool.removeIf(q -> recent.contains(q.getQuestionId())); excludedByCooldown = before - pool.size(); }
+            catch (SQLException e) { alert("Could not read the usage history, so Never Repeat was not applied: " + e.getMessage()); }
+        }
+        return pool;
+    }
+    private String cooldownHint() { return excludedByCooldown > 0 ? "\n\nNever repeat left out " + excludedByCooldown + " recently used question(s). Untick it or reduce the number of days." : ""; }
     private void run(PaperGenerationStrategy s, String title, String subject, String college) {
+        List<Question> pool = generationPool(); verSpin.increment(0); int versions = verSpin.getValue();
         try {
-            current = new Paper(0, title, subject, s.modeName(), s.generate(new ArrayList<>(bank))); current.setCollege(college);
-            refreshEditor(); tabs.getSelectionModel().select(3);
-        } catch (GenerationException ex) { alert(ex.getMessage()); }
+            if (versions <= 1) { current = new Paper(0, title, subject, s.modeName(), s.generate(pool)); current.setCollege(college); refreshEditor(); tabs.getSelectionModel().select(3); }
+            else runVersions(s, pool, versions, title, subject, college);
+        } catch (GenerationException ex) { alert(ex.getMessage() + cooldownHint()); }
+    }
+    private void runVersions(PaperGenerationStrategy s, List<Question> pool, int versions, String title, String subject, String college) {
+        Task<EquivalentVersionGenerator.Result> task = new Task<>() { @Override protected EquivalentVersionGenerator.Result call() throws Exception { return EquivalentVersionGenerator.generate(s, pool, versions, 150, title, subject, college, p -> updateProgress(p, 1.0)); } };
+        Stage ps = progressStage("Building " + versions + " equivalent versions...", task);
+        task.setOnSucceeded(ev -> { ps.close(); showVersions(task.getValue()); });
+        task.setOnFailed(ev -> { ps.close(); Throwable t = task.getException(); alert((t instanceof GenerationException ? t.getMessage() : "Could not build the versions: " + t) + cooldownHint()); });
+        Thread th = new Thread(task, "versions"); th.setDaemon(true); th.start(); ps.show();
+    }
+    private void showVersions(EquivalentVersionGenerator.Result r) {
+        List<Paper> ps = r.papers(); StringBuilder sb = new StringBuilder("Built " + ps.size() + " equivalent papers from one blueprint.\n\n"); r.notes().forEach(n -> sb.append("* ").append(n).append("\n"));
+        try {
+            for (Paper p : ps) { PaperAnalysis a = intelSvc.analyze(p); sb.append("\n").append(p.getTitle()).append(": ").append(a.totalMarks()).append(" marks, ").append(a.questionCount()).append(" questions, est. ").append(Math.round(a.estimatedMinutes())).append(" min, warnings: ").append(a.warnings().size()).append("\n"); for (String w : a.warnings()) sb.append("    ! ").append(w).append("\n"); }
+            for (int i = 1; i < ps.size(); i++) sb.append("\n======== Paper A compared with Paper ").append((char) ('A' + i)).append(" ========\n").append(intelSvc.compare(ps.get(0), ps.get(i)).toText());
+        } catch (SQLException e) { sb.append("\n(Analysis unavailable: ").append(e.getMessage()).append(")"); }
+        Dialog<ButtonType> d = new Dialog<>(); d.setTitle("Equivalent versions"); style(d); d.setResizable(true); TextArea ta = area(sb.toString(), 24); ta.setEditable(false); ta.setPrefWidth(780);
+        ChoiceBox<String> pick = new ChoiceBox<>(FXCollections.observableArrayList(ps.stream().map(Paper::getTitle).collect(Collectors.toList()))); pick.setValue(pick.getItems().get(0));
+        ButtonType saveAll = new ButtonType("Save all as separate papers"), open = new ButtonType("Open selected in editor");
+        d.getDialogPane().setContent(new VBox(8, ta, new HBox(8, new Label("Selected paper:"), pick))); d.getDialogPane().getButtonTypes().addAll(saveAll, open, ButtonType.CLOSE);
+        ButtonType res = d.showAndWait().orElse(ButtonType.CLOSE);
+        if (res == open) { current = ps.get(pick.getItems().indexOf(pick.getValue())); refreshEditor(); tabs.getSelectionModel().select(3); }
+        else if (res == saveAll) {
+            List<Paper> saved = new ArrayList<>();
+            for (Paper p : ps) { p.setPaperId(papers.stream().mapToInt(Paper::getPaperId).max().orElse(0) + 1); Paper snap = deepCopy(p); papers.add(snap); saved.add(snap); }
+            savePapers(); refreshDash(); try { for (Paper snap : saved) versionSvc.recordIfChanged(snap); } catch (SQLException e) { alert("Papers saved, but version history failed: " + e.getMessage()); }
+            current = ps.get(0); refreshEditor(); tabs.getSelectionModel().select(3); info(ps.size() + " papers saved. Open them from Saved Papers.");
+        }
     }
 
     /* ---------- Paper editor (cards + move animation) ---------- */
@@ -381,8 +431,8 @@ public class Main extends Application {
         endZone.setMaxWidth(Double.MAX_VALUE); endZone.setAlignment(Pos.CENTER); endZone.setPrefHeight(44); endZone.setOpacity(0); endZone.setStyle("-fx-border-color:#5c6bc0;-fx-border-style:dashed;-fx-border-radius:8;-fx-text-fill:#3f51b5;");
         endZone.setOnDragOver(ev -> { if (dragIndex >= 0) { ev.acceptTransferModes(TransferMode.MOVE); ev.consume(); } });
         endZone.setOnDragDropped(ev -> { if (dragIndex < 0 || current == null || current.getQuestions().isEmpty()) return; List<PaperQuestion> l = current.getQuestions(); moveDragged(l.size() - 1, false, l.get(l.size() - 1).getSectionName()); ev.setDropCompleted(true); ev.consume(); }); VBox.setVgrow(sp, Priority.ALWAYS);
-        Button hdr = new Button("Edit header"), secs = new Button("Edit sections"), man = new Button("Add manual question"), save = new Button("Save paper"), prt = new Button("Print preview");
-        hdr.setOnAction(e -> editHeader()); secs.setOnAction(e -> editSections());
+        Button hdr = new Button("Edit header"), secs = new Button("Manage sections"), man = new Button("Add manual question"), save = new Button("Save paper"), used = new Button("Mark as used"), hist = new Button("Version history"), prt = new Button("Print preview");
+        hdr.setOnAction(e -> editHeader()); secs.setOnAction(e -> manageSections()); used.setOnAction(e -> markPaperUsed()); hist.setOnAction(e -> { if (current != null) versionHistory(current.getPaperId()); else alert("Open or generate a paper first."); });
         man.setOnAction(e -> {
             if (current == null) return; Draft d = new Draft(); List<PaperQuestion> l = current.getQuestions(); if (!l.isEmpty()) d.section = l.get(l.size() - 1).getSectionName();
             if (form("Manual question", d, sectionNames())) {
@@ -395,30 +445,29 @@ public class Main extends Application {
             if (current == null) return;
             if (current.getPaperId() == 0) current.setPaperId(papers.stream().mapToInt(Paper::getPaperId).max().orElse(0) + 1);
             Paper snap = deepCopy(current); papers.removeIf(p -> p.getPaperId() == snap.getPaperId()); papers.add(snap); savePapers(); refreshDash();
-            Alert a = new Alert(Alert.AlertType.INFORMATION, "Paper saved (" + snap.getTotalMarks() + " marks)."); style(a); a.showAndWait();
+            String vmsg; try { vmsg = versionSvc.recordIfChanged(snap); } catch (SQLException ex) { vmsg = "(Version history unavailable: " + ex.getMessage() + ")"; }
+            Alert a = new Alert(Alert.AlertType.INFORMATION, "Paper saved (" + snap.getTotalMarks() + " marks).\n\n" + vmsg); style(a); a.showAndWait();
         });
         prt.setOnAction(e -> { printPaper = current; tabs.getSelectionModel().select(5); updatePreview(); });
         totalLbl.setMaxWidth(Double.MAX_VALUE); totalLbl.setAlignment(Pos.CENTER); totalLbl.getStyleClass().add("summary");
         refreshEditor();
-        return titled("Paper Editor", totalLbl, sp, new HBox(10, hdr, secs, man, save, prt));
+        return titled("Paper Editor", totalLbl, sp, new HBox(10, hdr, secs, man, save, used, hist, prt));
     }
-    private List<String> sectionNames() { return current.getQuestions().stream().map(PaperQuestion::getSectionName).distinct().collect(Collectors.toList()); }
+    private List<String> sectionNames() { return new ArrayList<>(current.getSections()); }
     private void refreshEditor() {
         editorBox.getChildren().clear(); cards.clear();
         if (current == null) { totalLbl.setText("No paper open. Generate one or open a saved paper."); return; }
+        current.normalizeSections();
         totalLbl.setText(current.getTitle() + "   |   Total marks: " + current.getTotalMarks() + "   |   Questions: " + current.getQuestions().size() + paperStatus());
-        String sec = null; List<PaperQuestion> qs = current.getQuestions();
-        for (int i = 0; i < qs.size(); i++) {
-            PaperQuestion q = qs.get(i);
-            if (!q.getSectionName().equals(sec)) {
-                sec = q.getSectionName(); final String sn = sec; final int first = i;
-                Label h = new Label(sn + "   (" + qs.stream().filter(x -> x.getSectionName().equals(sn)).mapToInt(PaperQuestion::getMarks).sum() + " marks)");
-                h.getStyleClass().add("sec-head"); h.setMaxWidth(Double.MAX_VALUE);
-                h.setOnDragOver(e -> { if (dragIndex >= 0) { e.acceptTransferModes(TransferMode.MOVE); e.consume(); } });
-                h.setOnDragDropped(e -> { if (dragIndex < 0) return; moveDragged(first, true, sn); e.setDropCompleted(true); e.consume(); });
-                editorBox.getChildren().add(h);
-            }
-            VBox c = qCard(i, q); cards.add(c); editorBox.getChildren().add(c);
+        List<PaperQuestion> qs = current.getQuestions(); int idx = 0;
+        for (String sn : current.getSections()) {
+            final int first = idx; int marks = 0, count = 0; for (PaperQuestion q : qs) if (q.getSectionName().equals(sn)) { marks += q.getMarks(); count++; }
+            Label h = new Label(sn + "   (" + count + (count == 1 ? " question, " : " questions, ") + marks + " marks)"); h.getStyleClass().add("sec-head"); h.setMaxWidth(Double.MAX_VALUE);
+            h.setOnDragOver(e -> { if (dragIndex >= 0) { e.acceptTransferModes(TransferMode.MOVE); e.consume(); } });
+            h.setOnDragDropped(e -> { if (dragIndex < 0) return; moveDragged(first, true, sn); e.setDropCompleted(true); e.consume(); });
+            editorBox.getChildren().add(h);
+            if (count == 0) { Label empty = new Label("Empty section. Drag a question onto the heading above, or delete it with Manage sections."); empty.getStyleClass().add("sub"); editorBox.getChildren().add(empty); }
+            for (int k = 0; k < count; k++) { VBox c = qCard(idx, qs.get(idx)); cards.add(c); editorBox.getChildren().add(c); idx++; }
         }
         if (!qs.isEmpty()) editorBox.getChildren().add(endZone);
     }
@@ -526,16 +575,92 @@ public class Main extends Application {
             current.setDuration(du.getText().trim()); current.setInstructions(in.getText().trim()); refreshEditor();
         }
     }
-    private void editSections() {
-        if (current == null || current.getQuestions().isEmpty()) { alert("Open a paper with questions first."); return; }
-        List<String> olds = sectionNames(); Dialog<ButtonType> dlg = new Dialog<>(); dlg.setTitle("Edit sections"); style(dlg);
-        GridPane g = new GridPane(); g.setHgap(10); g.setVgap(8); g.setPadding(new Insets(12)); List<TextField> fs = new ArrayList<>();
-        for (int k = 0; k < olds.size(); k++) { TextField tf = new TextField(olds.get(k)); tf.setPrefWidth(320); fs.add(tf); g.add(new Label("Section " + (k + 1) + " is called"), 0, k); g.add(tf, 1, k); }
-        dlg.getDialogPane().setContent(new VBox(10, g, new Label("Rename a section here. Give two sections the same name to merge them.\nTo move one question to another section, use Edit on that question.")));
-        dlg.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
-        if (dlg.showAndWait().orElse(ButtonType.CANCEL) != ButtonType.OK) return;
-        for (PaperQuestion q : current.getQuestions()) { int k = olds.indexOf(q.getSectionName()); String nn = fs.get(k).getText().trim(); if (!nn.isEmpty()) q.setSectionName(nn); }
+    /** Friendly section manager: add, rename, merge, reorder and delete sections. Cancel undoes everything done in the window. */
+    private void manageSections() {
+        if (current == null) { alert("Open or generate a paper first."); return; }
+        Paper backup = deepCopy(current); Dialog<ButtonType> dlg = new Dialog<>(); dlg.setTitle("Manage sections"); style(dlg); dlg.setResizable(true);
+        VBox rows = new VBox(8); rows.setPadding(new Insets(6)); ScrollPane sp = new ScrollPane(rows); sp.setFitToWidth(true); sp.setPrefSize(700, 360);
+        TextField newName = new TextField(); newName.setPromptText("Name of the new section, for example Section D"); newName.setPrefWidth(340); Button add = new Button("+ Add section");
+        Runnable[] rebuild = new Runnable[1];
+        rebuild[0] = () -> {
+            rows.getChildren().clear(); List<String> secs = current.getSections();
+            for (int i = 0; i < secs.size(); i++) {
+                final int idx = i; final String name = secs.get(i); int cnt = 0, marks = 0; for (PaperQuestion q : current.getQuestions()) if (q.getSectionName().equals(name)) { cnt++; marks += q.getMarks(); }
+                TextField tf = new TextField(name); tf.setPrefWidth(230);
+                Runnable commit = () -> {
+                    String nn = tf.getText().trim(); if (nn.isEmpty() || nn.equals(name)) { tf.setText(name); return; }
+                    if (secs.contains(nn) && !confirm("A section called \"" + nn + "\" already exists. Merge \"" + name + "\" into it?")) { tf.setText(name); return; }
+                    current.renameSection(name, nn); rebuild[0].run();
+                };
+                tf.setOnAction(e -> commit.run()); Button ren = new Button("Rename"); ren.getStyleClass().add("ghost"); ren.setOnAction(e -> commit.run());
+                Button up = new Button("▲"), dn = new Button("▼"), del = new Button("Delete"); del.getStyleClass().add("danger"); up.getStyleClass().add("ghost"); dn.getStyleClass().add("ghost");
+                up.setDisable(i == 0); dn.setDisable(i == secs.size() - 1);
+                up.setOnAction(e -> { Collections.swap(secs, idx, idx - 1); current.normalizeSections(); rebuild[0].run(); });
+                dn.setOnAction(e -> { Collections.swap(secs, idx, idx + 1); current.normalizeSections(); rebuild[0].run(); });
+                del.setOnAction(e -> { if (deleteSection(name)) rebuild[0].run(); });
+                Label inf = new Label(cnt + (cnt == 1 ? " question, " : " questions, ") + marks + " marks"); inf.setPrefWidth(150);
+                HBox row = new HBox(8, up, dn, tf, ren, inf, del); row.setAlignment(Pos.CENTER_LEFT); rows.getChildren().add(row);
+            }
+            if (secs.isEmpty()) rows.getChildren().add(new Label("This paper has no sections yet. Add one below."));
+        };
+        add.setOnAction(e -> {
+            String nn = newName.getText().trim(); if (nn.isEmpty()) { alert("Type a name for the new section first."); return; }
+            if (current.getSections().stream().anyMatch(x -> x.equalsIgnoreCase(nn))) { alert("A section with that name already exists."); return; }
+            current.getSections().add(nn); newName.clear(); rebuild[0].run();
+        });
+        newName.setOnAction(e -> add.fire()); rebuild[0].run();
+        Label hint = new Label("Rename a section by editing its name and pressing Enter. Use the arrows to change the order. Questions are moved between sections by dragging them in the editor."); hint.setWrapText(true); hint.setMaxWidth(680);
+        HBox addRow = new HBox(8, newName, add); addRow.setAlignment(Pos.CENTER_LEFT);
+        ButtonType done = new ButtonType("Done", ButtonBar.ButtonData.OK_DONE), cancel = new ButtonType("Cancel - undo my changes", ButtonBar.ButtonData.CANCEL_CLOSE);
+        dlg.getDialogPane().setContent(new VBox(10, hint, sp, addRow)); dlg.getDialogPane().getButtonTypes().addAll(done, cancel);
+        if (dlg.showAndWait().orElse(cancel) != done) { current.getQuestions().clear(); current.getQuestions().addAll(backup.getQuestions()); current.setSections(backup.getSections()); }
         refreshEditor();
+    }
+    /** Returns true if the section was removed. A section that still has questions asks what to do with them. */
+    private boolean deleteSection(String name) {
+        List<PaperQuestion> in = current.getQuestions().stream().filter(q -> q.getSectionName().equals(name)).collect(Collectors.toList());
+        List<String> others = current.getSections().stream().filter(x -> !x.equals(name)).collect(Collectors.toList());
+        if (in.isEmpty()) { current.getSections().remove(name); return true; }
+        ButtonType move = new ButtonType("Move them to another section"), del = new ButtonType("Delete the questions too");
+        Alert a = new Alert(Alert.AlertType.CONFIRMATION, "\"" + name + "\" contains " + in.size() + " question(s). What should happen to them?", others.isEmpty() ? new ButtonType[]{del, ButtonType.CANCEL} : new ButtonType[]{move, del, ButtonType.CANCEL}); style(a);
+        ButtonType r = a.showAndWait().orElse(ButtonType.CANCEL);
+        if (r == move) {
+            ChoiceDialog<String> cd = new ChoiceDialog<>(others.get(0), others); style(cd); cd.setHeaderText("Move the questions to which section?"); Optional<String> t = cd.showAndWait(); if (t.isEmpty()) return false;
+            in.forEach(q -> q.setSectionName(t.get())); current.getSections().remove(name); current.normalizeSections(); return true;
+        }
+        if (r == del) { current.getQuestions().removeAll(in); current.getSections().remove(name); return true; }
+        return false;
+    }
+    private void markPaperUsed() {
+        if (current == null) { alert("Open or generate a paper first."); return; }
+        if (current.getPaperId() == 0) { alert("Save the paper first (Save paper), then mark it as used."); return; }
+        if (!confirm("Record this paper as USED today?\n\nIts questions will count as used for the Never Repeat option and appear in each question's usage history.\nPreviewing, printing or saving a draft does not record anything; only this button does.\n(You can undo it from Saved Papers > Unmark as used.)")) return;
+        try { int n = usageSvc.markUsed(current, java.time.LocalDate.now()); info("Recorded: " + n + " bank question(s) are now marked as used today."); if (tabs.getSelectionModel().getSelectedIndex() == 1) refreshDash(); }
+        catch (SQLException e) { alert("Could not record usage: " + e.getMessage()); }
+    }
+    /** Version list with compare and restore. Restoring creates a NEW version; old snapshots are never changed. */
+    private void versionHistory(int paperId) {
+        if (paperId == 0) { alert("This paper has not been saved yet, so it has no versions. Use Save paper first."); return; }
+        Dialog<ButtonType> d = new Dialog<>(); d.setTitle("Version history"); style(d); d.setResizable(true);
+        ListView<PaperVersionInfo> lv = new ListView<>(); lv.getSelectionModel().setSelectionMode(SelectionMode.MULTIPLE); lv.setPrefSize(720, 340);
+        lv.setCellFactory(l -> new ListCell<>() { @Override protected void updateItem(PaperVersionInfo v, boolean e) { super.updateItem(v, e); setText(e || v == null ? null : "Version " + v.versionNo() + "   " + v.createdAt().replace('T', ' ') + "   |   " + v.questions() + " questions, " + Math.round(v.totalMarks()) + " marks\n      " + v.summary()); } });
+        Runnable load = () -> { try { lv.getItems().setAll(versionSvc.versions(paperId)); } catch (SQLException e) { alert("Could not load versions: " + e.getMessage()); } }; load.run();
+        Button cmp = new Button("Compare"), rst = new Button("Restore as new version"); rst.getStyleClass().add("danger");
+        cmp.setOnAction(e -> {
+            List<PaperVersionInfo> sel = new ArrayList<>(lv.getSelectionModel().getSelectedItems()); if (sel.isEmpty()) { alert("Select one version (compared with the latest) or two versions (Ctrl+click)."); return; }
+            if (sel.size() == 1) sel.add(lv.getItems().get(0)); if (sel.size() != 2) { alert("Select at most two versions."); return; }
+            sel.sort(Comparator.comparingInt(PaperVersionInfo::versionNo)); PaperVersionInfo a = sel.get(0), b = sel.get(1); if (a.id() == b.id()) { alert("That is the latest version. Select an older one too."); return; }
+            try { String text = "Version " + a.versionNo() + " -> version " + b.versionNo() + "\nChanges: " + versionSvc.changes(a.id(), b.id()) + "\n\n" + intelSvc.compare(versionSvc.load(a.id()), versionSvc.load(b.id())).toText();
+                Dialog<ButtonType> cd = new Dialog<>(); cd.setTitle("Compare versions"); style(cd); cd.setResizable(true); TextArea ta = area(text, 24); ta.setEditable(false); ta.setPrefWidth(760); cd.getDialogPane().setContent(ta); cd.getDialogPane().getButtonTypes().add(ButtonType.CLOSE); cd.showAndWait(); }
+            catch (SQLException ex) { alert("Could not compare: " + ex.getMessage()); }
+        });
+        rst.setOnAction(e -> {
+            PaperVersionInfo v = lv.getSelectionModel().getSelectedItem(); if (v == null) { alert("Select the version to restore."); return; }
+            if (!confirm("Restore version " + v.versionNo() + "?\n\nThe saved paper will be replaced by that version's content, and the result is saved as a NEW version. Nothing in the history is lost.")) return;
+            try { Paper r = versionSvc.restore(paperId, v.id()); papers.setAll(paperSvc.loadAll()); if (current != null && current.getPaperId() == paperId) { current = deepCopy(r); refreshEditor(); } refreshDash(); load.run(); info("Restored. A new version was created."); }
+            catch (SQLException ex) { alert("Could not restore: " + ex.getMessage()); }
+        });
+        d.getDialogPane().setContent(new VBox(8, new Label("Every Save that changes the paper creates a version. Select a version to compare or restore."), lv, new HBox(8, cmp, rst))); d.getDialogPane().getButtonTypes().add(ButtonType.CLOSE); d.showAndWait();
     }
 
     /* ---------- Saved papers ---------- */
@@ -546,12 +671,14 @@ public class Main extends Application {
             Label t = new Label(p.getTitle() + " - " + p.getSubject()); t.getStyleClass().add("summary");
             VBox c = new VBox(6, t, new HBox(6, chip("#" + p.getPaperId(), null), chip(p.getTotalMarks() + " marks", "chip-marks"), chip(p.getQuestions().size() + " questions", null), chip(p.getGenerationMode(), null), chip("" + p.getCreationDate(), null)));
             c.getStyleClass().add("qcard"); setGraphic(c); } });
-        Button open = new Button("Open / edit"), prt = new Button("Print preview"), del = new Button("Delete"); del.getStyleClass().add("danger");
+        Button open = new Button("Open / edit"), prt = new Button("Print preview"), hist = new Button("Version history"), unmark = new Button("Unmark as used"), del = new Button("Delete"); del.getStyleClass().add("danger");
+        hist.setOnAction(e -> { Paper p = lv.getSelectionModel().getSelectedItem(); if (p != null) versionHistory(p.getPaperId()); });
+        unmark.setOnAction(e -> { Paper p = lv.getSelectionModel().getSelectedItem(); if (p == null) return; try { if (!usageSvc.isMarked(p.getPaperId())) { info("This paper is not marked as used."); return; } if (confirm("Remove the usage record of this paper? Its questions will no longer count as used.")) { usageSvc.unmark(p.getPaperId()); info("Usage record removed."); } } catch (SQLException ex) { alert(ex.getMessage()); } });
         open.setOnAction(e -> { Paper p = lv.getSelectionModel().getSelectedItem(); if (p != null) { current = deepCopy(p); refreshEditor(); tabs.getSelectionModel().select(3); } });
         prt.setOnAction(e -> { Paper p = lv.getSelectionModel().getSelectedItem(); if (p != null) { printPaper = p; tabs.getSelectionModel().select(5); updatePreview(); } });
         del.setOnAction(e -> { Paper p = lv.getSelectionModel().getSelectedItem(); if (p != null && confirm("Delete this saved paper?")) { papers.remove(p); savePapers(); refreshDash(); } });
         VBox.setVgrow(lv, Priority.ALWAYS);
-        return titled("Saved Papers", lv, new HBox(12, open, prt, del));
+        return titled("Saved Papers", lv, new HBox(12, open, prt, hist, unmark, del));
     }
 
     /* ---------- Print preview (boxed page with text, code and images) ---------- */
@@ -758,6 +885,16 @@ public class Main extends Application {
     private void addToCurrent(Question q) {
         if (current == null) { alert("Open or generate a paper first, then add the question."); return; }
         List<PaperQuestion> l = current.getQuestions(); l.add(new PaperQuestion(q, l.isEmpty() ? "Section A" : l.get(l.size() - 1).getSectionName())); refreshEditor();
+    }
+    private javafx.scene.Node usagePanel(Question q) {
+        Label h = new Label("USAGE HISTORY"); h.getStyleClass().add("summary"); VBox v = new VBox(4, h);
+        try {
+            List<UsageRecord> us = usageSvc.history(q.getQuestionId());
+            if (us.isEmpty()) v.getChildren().add(new Label("Never used in a paper marked as used."));
+            else { v.getChildren().add(new Label("Used " + us.size() + (us.size() == 1 ? " time" : " times") + ", last on " + us.get(0).usedOn() + "."));
+                for (int i = 0; i < Math.min(5, us.size()); i++) v.getChildren().add(new Label("   " + us.get(i).usedOn() + "  -  " + shorten(us.get(i).paperTitle() == null ? "" : us.get(i).paperTitle(), 40))); }
+        } catch (SQLException e) { v.getChildren().add(new Label("Usage history unavailable")); }
+        return v;
     }
     private javafx.scene.Node relatedPreview(Question q) {
         Label h = new Label("RELATED QUESTIONS"); h.getStyleClass().add("summary"); VBox v = new VBox(6, h);
@@ -985,17 +1122,74 @@ public class Main extends Application {
     }
 
     /* ---------- Database screen, CSV import / export, backup ---------- */
+    private javafx.scene.Node healthTab() {
+        healthBody = new VBox(14); healthBody.setPadding(new Insets(8)); healthStatus = new Label("Press Calculate to analyse the question bank.");
+        Button calc = new Button("Calculate"), set = new Button("Weights and targets"); set.getStyleClass().add("ghost");
+        calc.setOnAction(e -> refreshHealth()); set.setOnAction(e -> healthSettingsDialog());
+        ScrollPane sp = new ScrollPane(healthBody); sp.setFitToWidth(true); VBox.setVgrow(sp, Priority.ALWAYS);
+        return titled("Question Bank Health", new HBox(10, calc, set, healthStatus), sp);
+    }
+    /** Reads the database here, then does the heavy duplicate check on a worker thread so the screen stays responsive. */
+    private void refreshHealth() {
+        if (healthBody == null) return; BankHealthService.Prepared prep;
+        try { prep = healthSvc.prepare(); } catch (SQLException e) { alert("Could not read the data: " + e.getMessage()); return; }
+        List<Question> copy = new ArrayList<>(bank); healthStatus.setText("Calculating...");
+        Task<BankHealthCalculator.Report> t = new Task<>() { @Override protected BankHealthCalculator.Report call() { return healthSvc.compute(copy, prep); } };
+        t.setOnSucceeded(ev -> { healthStatus.setText("Calculated for " + copy.size() + " questions."); renderHealth(t.getValue()); });
+        t.setOnFailed(ev -> healthStatus.setText("Could not calculate: " + t.getException()));
+        Thread th = new Thread(t, "health"); th.setDaemon(true); th.start();
+    }
+    private void renderHealth(BankHealthCalculator.Report r) {
+        healthBody.getChildren().clear(); long sc = Math.round(r.score());
+        Label big = new Label(sc + " / 100"); big.setStyle("-fx-font-size:48px;-fx-font-weight:bold;-fx-text-fill:" + (sc >= 75 ? "#2e7d32" : sc >= 50 ? "#e68900" : "#c62828") + ";");
+        VBox card = new VBox(4, big, new Label("Bank health score  (" + r.questions() + " questions)")); card.getStyleClass().add("card"); card.setMaxWidth(340); card.setAlignment(Pos.CENTER);
+        VBox comps = new VBox(10, sh("HOW THE SCORE IS BUILT  (points = weight x fraction)"));
+        for (BankHealthCalculator.Component c : r.components()) {
+            Label nm = new Label(c.name()); nm.setPrefWidth(160); nm.setStyle("-fx-font-weight:bold;"); Label pts = new Label(String.format("%.1f of %.0f points", c.points(), c.weight())); pts.setPrefWidth(120);
+            Label ex = new Label(c.explanation()); ex.setWrapText(true); ex.setMaxWidth(520); HBox row = new HBox(10, nm, bar(c.fraction() * 100, "#3f51b5"), pts, ex); row.setAlignment(Pos.CENTER_LEFT); comps.getChildren().add(row);
+        }
+        VBox recs = new VBox(6, sh("RECOMMENDATIONS")); for (String x : r.recommendations()) { Label l = new Label("-  " + x); l.setWrapText(true); recs.getChildren().add(l); }
+        healthBody.getChildren().addAll(card, comps, recs);
+    }
+    private void healthSettingsDialog() {
+        try {
+            BankHealthCalculator.Settings st0 = healthSvc.settings(); List<Spinner<Double>> sp = new ArrayList<>(); GridPane g = new GridPane(); g.setHgap(10); g.setVgap(8); g.setPadding(new Insets(12));
+            for (int k = 0; k < 6; k++) { Spinner<Double> s2 = new Spinner<>(0.0, 100.0, st0.weights()[k], 1.0); s2.setEditable(true); sp.add(s2); g.add(new Label(BankHealthCalculator.NAMES[k] + " (weight)"), 0, k); g.add(s2, 1, k); }
+            Spinner<Integer> tp = new Spinner<>(1, 100, st0.targetPerTopic()); tp.setEditable(true); g.add(new Label("Target questions per topic"), 0, 6); g.add(tp, 1, 6);
+            Dialog<ButtonType> d = new Dialog<>(); d.setTitle("Weights and targets"); style(d); d.getDialogPane().setContent(new VBox(8, g, new Label("The score is the weighted average of the six components, shown out of 100. Difficulty targets come from the Analysis tab.")));
+            d.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
+            if (d.showAndWait().orElse(ButtonType.CANCEL) == ButtonType.OK) { sp.forEach(x -> x.increment(0)); tp.increment(0); double[] w = new double[6]; for (int k = 0; k < 6; k++) w[k] = sp.get(k).getValue(); healthSvc.setSettings(new BankHealthCalculator.Settings(w, tp.getValue())); refreshHealth(); }
+        } catch (SQLException e) { alert("Could not read or save the settings: " + e.getMessage()); }
+    }
     private javafx.scene.Node dbTab() {
         dbInfo = area("", 16); dbInfo.setEditable(false); VBox.setVgrow(dbInfo, Priority.ALWAYS);
-        Button imp = new Button("Import questions (CSV)"), exp = new Button("Export questions (CSV)"), expT = new Button("Export topics (TXT)"), bk = new Button("Back up database");
+        Button imp = new Button("Import questions (CSV)"), exp = new Button("Export questions (CSV)"), expT = new Button("Export topics (TXT)");
+        Button bkNow = new Button("Back up now"), bkTo = new Button("Back up to..."), rst = new Button("Restore from backup..."); rst.getStyleClass().add("danger");
+        CheckBox auto = new CheckBox("Back up automatically before upgrading the database"); try { auto.setSelected("1".equals(db.setting("auto_backup", "1"))); } catch (SQLException e) { auto.setSelected(true); }
+        auto.setOnAction(e -> { try { db.setSetting("auto_backup", auto.isSelected() ? "1" : "0"); } catch (SQLException ex) { alert(ex.getMessage()); } });
         imp.setOnAction(e -> importCsv());
         exp.setOnAction(e -> { File f = saveFile("questions.csv", "CSV files", "*.csv"); if (f != null) try { ImportExportService.exportQuestions(bank, f.toPath()); alert("Exported " + bank.size() + " questions."); } catch (IOException ex) { alert("Export failed: " + ex.getMessage()); } });
         expT.setOnAction(e -> { File f = saveFile("topics.txt", "Text files", "*.txt"); if (f != null) try { ImportExportService.exportTopics(topics, f.toPath()); alert("Exported " + topics.size() + " topics."); } catch (IOException ex) { alert("Export failed: " + ex.getMessage()); } });
-        bk.setOnAction(e -> { File f = saveFile("PaperWallah-backup-" + java.time.LocalDate.now() + ".db", "Database backup", "*.db"); if (f == null) return;
-            try { f.delete(); BackupService.backup(db, f.toPath()); alert("Backup saved to " + f); } catch (SQLException ex) { alert("Backup failed: " + ex.getMessage()); } });
+        bkNow.setOnAction(e -> { try { backupReport(BackupService.backupNow(db)); } catch (SQLException | IOException ex) { alert("Backup failed: " + ex.getMessage()); } });
+        bkTo.setOnAction(e -> { File f = saveFile("PaperWallah-backup-" + BackupService.timestamp() + ".db", "Database backup", "*.db"); if (f == null) return; try { f.delete(); BackupService.backup(db, f.toPath()); backupReport(f.toPath()); } catch (SQLException ex) { alert("Backup failed: " + ex.getMessage()); } });
+        rst.setOnAction(e -> restoreBackup());
         refreshDb();
-        return titled("Database", new HBox(10, imp, exp, expT, bk), dbInfo);
+        return titled("Database", new HBox(10, imp, exp, expT), new HBox(10, bkNow, bkTo, rst), auto, dbInfo);
     }
+    private void backupReport(Path p) {
+        BackupService.Validation v = BackupService.validate(p);
+        info("Backup saved to:\n" + p + "\n\nChecked: " + (v.ok() ? "the copy is healthy and holds " + v.questions() + " questions, " + v.topics() + " topics and " + v.papers() + " papers." : "PROBLEM - " + v.message()));
+    }
+    private void restoreBackup() {
+        FileChooser fc = new FileChooser(); fc.getExtensionFilters().add(new FileChooser.ExtensionFilter("Database backup", "*.db")); Path dir = BackupService.defaultBackupDir(db); if (Files.isDirectory(dir)) fc.setInitialDirectory(dir.toFile());
+        File f = fc.showOpenDialog(stage); if (f == null) return; BackupService.Validation v = BackupService.validate(f.toPath());
+        if (!v.ok()) { alert("This file cannot be restored:\n" + v.message()); return; }
+        if (!confirm("RESTORE this backup?\n\nIt holds " + v.questions() + " questions, " + v.topics() + " topics and " + v.papers() + " papers.\nThis REPLACES everything now in PaperWallah (" + bank.size() + " questions, " + papers.size() + " saved papers).\nA safety copy of the current data is saved first, so you can undo this.")) return;
+        try {
+            Path safety = BackupService.restore(db, f.toPath()); afterRestore(); info("Restore complete.\n\nYour previous data was saved to:\n" + safety);
+        } catch (Exception ex) { alert("Restore failed. Your previous data was put back where possible.\n\n" + ex.getMessage()); try { afterRestore(); } catch (Exception e2) { alert("Could not reload the data: " + e2.getMessage()); } }
+    }
+    private void afterRestore() throws Exception { initServices(); reloadAll(); tagSvc.seedStarterIfNeeded(); current = null; printPaper = null; refreshEditor(); refreshDash(); refreshTagScreen(); refreshAnalysis(); refreshDb(); }
     private File saveFile(String name, String desc, String ext) { FileChooser fc = new FileChooser(); fc.setInitialFileName(name); fc.getExtensionFilters().add(new FileChooser.ExtensionFilter(desc, ext)); return fc.showSaveDialog(stage); }
     private void refreshDb() {
         if (dbInfo == null || db == null) return;

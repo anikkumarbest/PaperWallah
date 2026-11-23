@@ -1,5 +1,9 @@
 package com.paperwallah.config;
+import java.io.IOException;
+import java.nio.file.*;
 import java.sql.*;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 /** Applies numbered schema migrations once each, inside a transaction. Add future changes as new list entries. */
 class DatabaseMigrator {
@@ -26,13 +30,28 @@ class DatabaseMigrator {
         "ALTER TABLE topics ADD COLUMN in_syllabus INTEGER NOT NULL DEFAULT 1",
         "ALTER TABLE paper_questions ADD COLUMN estimated_minutes_snapshot REAL",
         "ALTER TABLE paper_questions ADD COLUMN bloom_snapshot TEXT",
-        "CREATE TABLE duplicate_pairs(question_a INTEGER NOT NULL, question_b INTEGER NOT NULL, decision TEXT NOT NULL, created_at TEXT, PRIMARY KEY(question_a, question_b), FOREIGN KEY(question_a) REFERENCES questions(id) ON DELETE CASCADE, FOREIGN KEY(question_b) REFERENCES questions(id) ON DELETE CASCADE)"));
+        "CREATE TABLE duplicate_pairs(question_a INTEGER NOT NULL, question_b INTEGER NOT NULL, decision TEXT NOT NULL, created_at TEXT, PRIMARY KEY(question_a, question_b), FOREIGN KEY(question_a) REFERENCES questions(id) ON DELETE CASCADE, FOREIGN KEY(question_b) REFERENCES questions(id) ON DELETE CASCADE)"),
+      List.of( // version 5: paper sections, version history, question usage
+        "ALTER TABLE papers ADD COLUMN section_list TEXT",
+        "CREATE TABLE paper_versions(id INTEGER PRIMARY KEY AUTOINCREMENT, paper_id INTEGER NOT NULL, version_no INTEGER NOT NULL, created_at TEXT NOT NULL, summary TEXT, title TEXT, subject TEXT, college TEXT, instructions TEXT, generation_mode TEXT, duration_text TEXT, total_marks REAL, section_list TEXT, UNIQUE(paper_id, version_no), FOREIGN KEY(paper_id) REFERENCES papers(id) ON DELETE CASCADE)",
+        "CREATE TABLE paper_version_questions(id INTEGER PRIMARY KEY AUTOINCREMENT, version_id INTEGER NOT NULL, position INTEGER NOT NULL, question_id INTEGER, section_name TEXT, question_text TEXT NOT NULL, answer_text TEXT, marks REAL NOT NULL, difficulty TEXT, topic TEXT, images TEXT, estimated_minutes REAL, bloom TEXT, FOREIGN KEY(version_id) REFERENCES paper_versions(id) ON DELETE CASCADE)",
+        "CREATE TABLE question_usage(id INTEGER PRIMARY KEY AUTOINCREMENT, question_id INTEGER NOT NULL, paper_id INTEGER, paper_title TEXT, used_on TEXT NOT NULL, created_at TEXT, FOREIGN KEY(question_id) REFERENCES questions(id) ON DELETE CASCADE)",
+        "CREATE INDEX idx_versions_paper ON paper_versions(paper_id, version_no)", "CREATE INDEX idx_vq_version ON paper_version_questions(version_id, position)",
+        "CREATE INDEX idx_usage_question ON question_usage(question_id, used_on)", "CREATE INDEX idx_usage_paper ON question_usage(paper_id)"));
     private final DatabaseManager db;
     DatabaseMigrator(DatabaseManager db) { this.db = db; }
+    static int latest() { return MIGRATIONS.size(); }
     void migrate() throws SQLException {
         try (Statement s = db.conn().createStatement()) { s.execute("CREATE TABLE IF NOT EXISTS schema_version(version INTEGER NOT NULL)"); }
         int cur = db.schemaVersion();
         if (cur > MIGRATIONS.size()) throw new SQLException("This database was created by a newer PaperWallah (schema " + cur + "). Update the application.");
+        if (cur > 0 && cur < MIGRATIONS.size() && "1".equals(db.setting("auto_backup", "1"))) { // automatic safety copy before upgrading an existing database
+            try {
+                Path dir = db.file().toAbsolutePath().getParent().resolve("backups"); Files.createDirectories(dir);
+                Path t = dir.resolve("pre-upgrade-v" + cur + "-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")) + ".db");
+                try (Statement s = db.conn().createStatement()) { s.execute("VACUUM INTO '" + t.toString().replace("'", "''") + "'"); }
+            } catch (IOException e) { throw new SQLException("Could not create the automatic pre-upgrade backup, so the upgrade was not started: " + e.getMessage(), e); }
+        }
         for (int v = cur; v < MIGRATIONS.size(); v++) {
             final int idx = v;
             db.tx(c -> {
